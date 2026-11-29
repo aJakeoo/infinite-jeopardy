@@ -274,13 +274,11 @@ export function buzz(s, pid, reported, rttHalf, now) {
   if (!p) return { ok: false, reason: 'not-joined' };
   const eid = entityOf(s, pid);
   const cur = s.current;
-  if (s.phase === 'reading' && cur && now >= cur.openAt - T.OPEN_GRACE) {
+  // Players may buzz as soon as the clue is on screen (family playtest, 2026-11-28): a buzz during the
+  // reading pause opens the buzzers on the spot and counts. No early penalty.
+  if (s.phase === 'reading' && cur) {
     cur.openAt = Math.min(cur.openAt, now);
     goOpen(s, now);
-  }
-  if (s.phase === 'reading') {
-    cur.penalty[pid] = now + T.EARLY_PENALTY;
-    return { ok: false, reason: 'early' };
   }
   if (s.phase === 'answering' && cur) {
     // Someone is answering: later buzzes line up behind them, up to QUEUE_MAX people.

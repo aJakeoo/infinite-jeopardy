@@ -348,7 +348,7 @@ function padState() {
   }
   if (out) return { cls: 'out', l: 'Out', s: 'Wrong answer. Wait for the next clue.' };
   if (myBuzz === `${c.id}-${c.round}` && S.phase === 'open') return { cls: 'live pressed', l: 'Buzzed!', s: 'Checking who was first...' };
-  const openNow = S.phase === 'open' || (S.phase === 'reading' && c.openAt && now >= c.openAt);
+  const openNow = S.phase === 'open' || S.phase === 'reading'; // players can buzz as soon as the clue shows
   if (openNow) return { cls: 'live', l: 'Buzz', s: 'Tap anywhere' };
   return { cls: 'wait', l: 'Buzz', s: 'Wait for it...' };
 }
@@ -415,7 +415,7 @@ function renderHost() {
       <div class="hbtns">${btn('start-final', 'Skip to Final Jeopardy', 'line full')}</div>`;
   } else if (c && ['reading', 'open', 'answering', 'reveal', 'dd-clue', 'dd-wager'].includes(ph)) {
     let status = '';
-    if (ph === 'reading') status = 'Reading the clue. Buzzers open soon.';
+    if (ph === 'reading') status = 'Players can buzz in any time.';
     if (ph === 'open') status = c.lockedOut.length ? `Buzzers open. Out: ${c.lockedOut.map((e) => esc(nameOf(e))).join(', ')}` : 'Buzzers are open.';
     if (ph === 'answering') status = `${esc(playerName(c.winner))} is answering.`;
     if (ph === 'dd-wager') status = `Daily Double! Waiting for ${esc(nameOf(c.ddEntity))} to wager (${money(c.ddBounds.min)} to ${money(c.ddBounds.max)}).`;

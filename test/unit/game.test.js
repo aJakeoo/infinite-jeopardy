@@ -150,32 +150,28 @@ test('a fake 0ms reaction cannot beat physics', () => {
   assert.equal(s.current.winner, a);
 });
 
-test('early buzz gets a short penalty; buzz just before open counts', () => {
+test('a buzz while the clue is being read opens the buzzers and counts', () => {
   const s = room(); const [a, b] = withPlayers(s, ['Ana', 'Ben']); start(s);
   G.pick(s, 1, 0, 1000);
-  const openAt = s.current.openAt;
-  assert.equal(G.buzz(s, a, 0, 0, openAt - 1000).reason, 'early');
   assert.equal(s.phase, 'reading');
-  // b buzzes 100ms before the server opens (clock drift): accepted, buzzers open
-  assert.equal(G.buzz(s, b, 5, 0, openAt - 100).ok, true);
+  // Ana knows it the moment it appears: her buzz counts, with no early penalty
+  assert.equal(G.buzz(s, a, -2000, 0, 1500).ok, true);
   assert.equal(s.phase, 'open');
-  // a's penalty ended long ago (250ms), so a can buzz
-  assert.equal(G.buzz(s, a, 50, 0, openAt - 60).ok, true);
+  assert.equal(s.current.openAt, 1500);
+  // Ben buzzes a moment later, inside the window: both are in, Ana first
+  assert.equal(G.buzz(s, b, 40, 0, 1540).ok, true);
+  G.tick(s, 1500 + G.T.BUZZ_WINDOW + 1);
+  assert.equal(s.phase, 'answering');
+  assert.equal(s.current.winner, a);
+  assert.deepEqual(s.current.queue, [a, b]);
 });
 
-test('early buzz right before open blocks briefly', () => {
-  const s = room(); const [a] = withPlayers(s, ['Ana']); start(s);
+test('with nobody buzzing, the reading pause still opens the buzzers on its own', () => {
+  const s = room(); withPlayers(s, ['Ana']); start(s);
   G.pick(s, 1, 0, 1000);
   const openAt = s.current.openAt;
-  G.buzz(s, a, 0, 0, openAt - 120); // within grace: counts as on time
+  G.tick(s, openAt);
   assert.equal(s.phase, 'open');
-  const s2 = room(); const [x] = withPlayers(s2, ['X']); start(s2);
-  G.pick(s2, 1, 0, 1000);
-  const o2 = s2.current.openAt;
-  assert.equal(G.buzz(s2, x, 0, 0, o2 - 200).reason, 'early');
-  G.tick(s2, o2);
-  assert.equal(G.buzz(s2, x, 10, 0, o2 + 10).reason, 'penalty');
-  assert.equal(G.buzz(s2, x, 60, 0, o2 + 60).ok, true);
 });
 
 test('wrong answer: points lost, locked out, others can buzz, then timeout', () => {
