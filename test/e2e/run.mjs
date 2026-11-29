@@ -167,9 +167,11 @@ async function game1() {
     if (clueN === 1) {
       await shot(tv, 'tv-clue-reading');
       await shot(phones[0], 'phone-pad-wait');
-      // players can buzz as soon as the clue shows: the pad is live while it is being read
-      sawEarly = await phones[1].locator('#pad.live').count() === 1 && /Buzz in any time/.test(await tv.locator('#s-clue').innerText());
-      ok('while the clue is read, pads are already live and the TV says buzz any time', sawEarly);
+      // early buzz from Ben
+      await phones[1].locator('#pad').dispatchEvent('pointerdown');
+      await phones[1].waitForSelector('.toast-p', { timeout: 3000 }).catch(() => {});
+      sawEarly = /Too early/.test(await phones[1].locator('.toast-p').innerText().catch(() => ''));
+      ok('buzzing before the buzzers open shows "Too early"', sawEarly);
     }
     const mode = clueN % 5; // 0: nobody, 1: Ana right, 2: Ben wrong then Cy right, 3: host judges, 4: reveal then wrong
     if (mode === 0) {

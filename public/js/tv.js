@@ -321,7 +321,7 @@ function lockedNames(c) {
 function renderClueStatus() {
   const c = S.current, el = $('clue-status');
   el.classList.toggle('buzzed', S.phase === 'answering');
-  if (S.phase === 'reading') put(el, `<span class="msg">Buzz in any time!</span><span class="track"><i data-from="${c.openAt - readSpan(c)}" data-to="${c.openAt}" data-dir="fill"></i></span>`);
+  if (S.phase === 'reading') put(el, `<span class="msg">Reading the clue...</span><span class="track"><i data-from="${c.openAt - readSpan(c)}" data-to="${c.openAt}" data-dir="fill"></i></span>`);
   else if (S.phase === 'open') put(el, `<span class="msg">Buzz in now!</span>${lockedNames(c)}<span class="track"><i data-from="${c.closesAt - 12000}" data-to="${c.closesAt}" data-dir="drain"></i></span><span class="secs num" data-until="${c.closesAt}"></span>`);
   else if (S.phase === 'answering') put(el, `<div><div class="buzzer-name">${esc(playerName(c.winner))}${S.mode === 'teams' ? ` <span class="buzzer-sub">(${esc(teamOfPid(c.winner))})</span>` : ''}</div>${lineChips(c)}</div>`);
   else if (S.phase === 'dd-clue') put(el, `<span class="msg">${esc(nameOf(c.ddEntity))} answers for ${money(c.wager)}</span>`);
