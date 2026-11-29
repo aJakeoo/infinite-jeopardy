@@ -391,6 +391,18 @@ document.addEventListener('keydown', (e) => {
 });
 
 /* ---------------- host remote ---------------- */
+// The host gets 5 seconds to guess before the answer shows (or until the answer is revealed on the TV).
+// answerAt is null while a Daily Double wager is pending; rooms from before this change have no answerAt and show it at once.
+let hostAnswerTimer = null;
+function hostAnswer(c) {
+  clearTimeout(hostAnswerTimer);
+  if (c.revealed || c.answerAt === undefined) return esc(c.response || '');
+  if (c.answerAt === null) return '<span class="wait">Shows after the wager</span>';
+  const left = c.answerAt - conn.serverNow();
+  if (left <= 0) return esc(c.response || '');
+  hostAnswerTimer = setTimeout(render, Math.min(1000, left % 1000 || 1000));
+  return `<span class="wait">Shows in ${Math.ceil(left / 1000)}...</span>`;
+}
 function renderHost() {
   showGame();
   $('me-name').textContent = 'Host';
@@ -422,7 +434,7 @@ function renderHost() {
     if (ph === 'dd-clue') status = `${esc(nameOf(c.ddEntity))} wagered ${money(c.wager)}.`;
     if (ph === 'reveal') status = c.result === 'correct' ? `${esc(nameOf(c.dd ? c.ddEntity : c.resultEid))} got it.` : 'Nobody got it.';
     h = `<div class="card hcard"><span class="cat">${esc(c.category)} &middot; ${money(c.value)}${c.dd ? ' &middot; Daily Double' : ''}</span>
-        <p class="q">${esc(c.clue || '')}</p><p class="a"><small>Answer</small>${esc(c.response || '')}</p><p class="hstatus">${status}</p></div>`;
+        <p class="q">${esc(c.clue || '')}</p><p class="a"><small>Answer</small>${hostAnswer(c)}</p><p class="hstatus">${status}</p></div>`;
     let b = '';
     if (ph === 'open' || ph === 'answering') h += hostLine(c);
     if (ph === 'reading') b = btn('open', 'Open buzzers now') + btn('reveal', 'Skip and reveal');

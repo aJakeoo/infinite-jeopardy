@@ -150,6 +150,13 @@ test('a fake 0ms reaction cannot beat physics', () => {
   assert.equal(s.current.winner, a);
 });
 
+test('the host answer waits 5 seconds after the clue appears', () => {
+  const s = room(); withPlayers(s, ['Ana']); start(s);
+  G.pick(s, 1, 0, 1000);
+  assert.equal(G.view(s, 'host').current.answerAt, 1000 + G.T.HOST_ANSWER_DELAY);
+  assert.equal(G.view(s, 'player', null).current.response, null, 'players still never see it early');
+});
+
 test('a buzz while the clue is being read opens the buzzers and counts', () => {
   const s = room(); const [a, b] = withPlayers(s, ['Ana', 'Ben']); start(s);
   G.pick(s, 1, 0, 1000);

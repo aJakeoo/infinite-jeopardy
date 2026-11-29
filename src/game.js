@@ -18,6 +18,7 @@ export const T = {
   BUZZ_WINDOW: 120,      // after the first buzz arrives, wait this long for faster-but-laggier buzzes
   EARLY_PENALTY: 250,    // buzzing before the buzzers open locks you out this long
   OPEN_GRACE: 150,       // a buzz this close before openAt counts as on time (clock drift)
+  HOST_ANSWER_DELAY: 5000, // the host phone shows the answer this long after the clue appears, so the host can guess too
   FINAL_MS: 30000,
   LATENCY_SLACK: 80,
   QUEUE_MAX: 4, // how many buzzes line up to answer in turn
@@ -224,7 +225,7 @@ export function pick(s, c, r, now) {
   if (s.used[key(c, r)]) return err('That clue has been played.');
   s.current = {
     id: s.seq + 1, c, r, value: valueFor(r), dd: !!clue.dd,
-    openAt: null, closesAt: null, windowEnd: null,
+    openAt: null, closesAt: null, windowEnd: null, answerAt: null,
     buzzes: [], queue: [], round: 0, lockedOut: [], penalty: {}, winner: null, revealed: false,
     result: null, wager: null, ddEntity: null, by: null,
   };
@@ -241,6 +242,7 @@ export function pick(s, c, r, now) {
     }
   }
   s.phase = 'reading';
+  s.current.answerAt = now + T.HOST_ANSWER_DELAY;
   s.current.openAt = now + readMs(clue.clue);
   event(s, 'pick', { c, r }, now);
   return OK;
@@ -442,6 +444,7 @@ export function wager(s, eid, amount, now) {
     const { min, max } = ddBounds(s, eid);
     if (n < min || n > max) return err(`Wager between $${min} and $${max.toLocaleString('en-US')}.`);
     s.current.wager = n;
+    s.current.answerAt = now + T.HOST_ANSWER_DELAY;
     s.phase = 'dd-clue';
     event(s, 'dd-wager', { eid, wager: n }, now);
     return OK;
@@ -604,7 +607,7 @@ export function view(s, role, pid) {
       id: cur.id, c: cur.c, r: cur.r, value: cur.value, dd: cur.dd, category: s.board.categories[cur.c].name,
       clue: showClue ? clue.clue : null,
       response: host || cur.revealed ? clue.response : null,
-      openAt: cur.openAt, closesAt: cur.closesAt, winner: cur.winner, runnerUp: cur.runnerUp || null,
+      openAt: cur.openAt, closesAt: cur.closesAt, winner: cur.winner, runnerUp: cur.runnerUp || null, answerAt: cur.answerAt,
       queue: cur.queue || [], round: cur.round || 0,
       lockedOut: cur.lockedOut, revealed: cur.revealed, result: cur.result, resultEid: cur.resultEid ?? null,
       wager: cur.wager, ddEntity: cur.ddEntity,

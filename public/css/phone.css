@@ -137,6 +137,7 @@ body.host .stagep { overflow-y: auto; -webkit-overflow-scrolling: touch; padding
 .qrow.on b { background: var(--paper); color: var(--ink); }
 .qrow.out { opacity: .4; text-decoration: line-through; }
 .hbtns .btn.jb { background: var(--paper); color: #141414; padding: 12px; }
+.hcard .a .wait { opacity: .55; font-style: italic; }
 
 /* host, clue live: one screen, no scrolling. The clue shrinks, the names take the middle, check and X sit at the bottom. */
 body.host .stagep.fit { overflow: visible; gap: 10px; padding-bottom: 4px; } /* the name list scrolls itself if it ever must; visible keeps the card shadow soft */
