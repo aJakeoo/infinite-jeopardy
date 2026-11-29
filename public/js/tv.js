@@ -334,7 +334,7 @@ function lineChips(c) {
   return `<div class="line">${q.map((pid, i) => { const out = c.lockedOut.includes(S.mode === 'teams' ? (S.players.find((p) => p.id === pid) || {}).team : pid); return `<button class="lchip${pid === c.winner ? ' on' : ''}${out ? ' out' : ''}" data-select="${esc(pid)}" ${out ? 'disabled' : ''}><b>${i + 1}</b>${esc(playerName(pid))}</button>`; }).join('')}</div>`;
 }
 const teamOfPid = (pid) => { const p = S.players.find((x) => x.id === pid); return p && S.teams[p.team] ? S.teams[p.team].name : ''; };
-const readSpan = (c) => Math.max(2500, Math.min(7000, 1500 + (c.clue || '').length * 45));
+const readSpan = () => 5000; // matches T.READ_MS on the server: the buzz wait is 5 seconds every time
 const K = (k) => ` <span class="kbd">${k}</span>`;
 function renderClueControls() {
   const c = S.current, el = $('clue-controls');

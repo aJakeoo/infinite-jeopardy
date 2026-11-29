@@ -12,7 +12,7 @@ export const SIZES = {
 export const valueFor = (row) => (row + 1) * 200;
 
 export const T = {
-  READ_MS_PER_CHAR: 45, READ_MIN: 2500, READ_MAX: 7000, // buzzers open after the clue has been read
+  READ_MS: 5000,         // buzzers open this long after every clue appears (Jake, 2026-11-28: 5 seconds every time)
   OPEN_MS: 12000,        // how long buzzers stay open before time runs out
   REOPEN_MS: 8000,       // after a wrong answer, remaining players get this long
   BUZZ_WINDOW: 120,      // after the first buzz arrives, wait this long for faster-but-laggier buzzes
@@ -83,8 +83,8 @@ function maxBoardValue(s) {
   const { rows } = boardDims(s.board);
   return valueFor(rows - 1);
 }
-export function readMs(text) {
-  return Math.max(T.READ_MIN, Math.min(T.READ_MAX, 1500 + text.length * T.READ_MS_PER_CHAR));
+export function readMs() {
+  return T.READ_MS;
 }
 export function tilesLeft(s) {
   if (!s.board) return 0;
