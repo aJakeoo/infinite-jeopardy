@@ -188,24 +188,9 @@ export function setConnected(s, pid, connected, now) {
 
 /* ---------------- boards ---------------- */
 
-// Family request (2026-11-28): this clue goes on every board, in a random cell that is not a Daily Double,
-// until Jake says "move it". Set HOUSE_CLUE to null to turn it off.
-export const HOUSE_CLUE = { clue: 'What should we get for Grandma as a Christmas gift?', response: 'Best idea wins: the host decides!' };
-
-export function placeHouseClue(board, rand = Math.random, house = HOUSE_CLUE) {
-  if (!house) return null;
-  const cells = [];
-  board.categories.forEach((cat, c) => cat.clues.forEach((clue, r) => { if (!clue.dd) cells.push([c, r]); }));
-  if (!cells.length) return null;
-  const [c, r] = cells[Math.floor(rand() * cells.length)];
-  board.categories[c].clues[r] = { ...house, dd: false, house: true };
-  return { c, r };
-}
-
 export function setBoard(s, board, now, rand = Math.random) {
   s.board = structuredClone(board);
   placeDailyDoubles(s.board, rand);
-  placeHouseClue(s.board, rand);
   s.used = {}; s.current = null; s.final = null; s.control = null;
   for (const p of Object.values(s.players)) p.score = 0;
   for (const t of Object.values(s.teams)) t.score = 0;

@@ -508,16 +508,3 @@ test('AI path: Extreme thinks at medium effort, and clues far off the ladder are
   assert.equal(b.categories[2].clues[0].response, 'What is a deep cut?', 'the rewrite lands in the row it was written for');
   assert.deepEqual({ calls: b.stats.calls, offLadder: b.stats.offLadder, rewritten: b.stats.rewritten, level: b.stats.level }, { calls: 2, offLadder: 1, rewritten: 1, level: 2 });
 });
-
-test('the Grandma clue lands on every board, once, never on a Daily Double', () => {
-  for (let i = 0; i < 40; i++) {
-    const s = G.newRoom('ABCD', 0);
-    G.setBoard(s, demoBoard('ocean', i % 2 ? '4x4' : '6x5'), 0);
-    const hits = s.board.categories.flatMap((c) => c.clues).filter((x) => x.clue === G.HOUSE_CLUE.clue);
-    assert.equal(hits.length, 1);
-    assert.equal(hits[0].dd, false);
-    assert.equal(s.board.categories.flatMap((c) => c.clues).filter((x) => x.dd).length, i % 2 ? 1 : 2, 'Daily Doubles are untouched');
-  }
-  const b = demoBoard('ocean', '6x5');
-  assert.equal(G.placeHouseClue(b, Math.random, null), null, 'null turns it off');
-});
