@@ -3,6 +3,7 @@ import { Conn, storage, esc, money, put } from './net.js';
 import { rollTopic } from './topics.js';
 import { STYLES, STYLE_IDS, BANDS, bandFor, defaultTune, cleanTune, tuneSummary, AGE_PRESETS, composeAges, splitAges, agesLabel } from './tuning.js';
 import * as sfx from './sfx.js';
+import { fetchRooms, resumeRoom, roomButtons, cleanCode, CODE_RE } from './rooms.js';
 
 const $ = (id) => document.getElementById(id);
 const store = storage();
@@ -32,11 +33,41 @@ $('start').addEventListener('click', async () => {
     creds = { code: j.code, tvKey: j.tvKey, hostKey: j.hostKey, at: Date.now() };
     store.set(CRED_KEY, JSON.stringify(creds));
     connect();
+    fetchRooms().then((l) => { if (l.used >= l.max) toast(`All ${l.max} saved rooms are in use, so this one won’t be kept.`, true); }).catch(() => {});
   } catch (e) {
     $('home-err').textContent = e.message && !/fetch|network/i.test(e.message) ? e.message : 'Could not reach the game server. Check the connection and try again.';
   } finally { $('start').disabled = false; }
 });
 $('resume').addEventListener('click', () => { sfx.unlock(); creds = savedCreds(); if (creds) connect(); else boot(); });
+
+/* resume a saved room on this screen */
+let savedRooms = null, resumeErr = '', showQr = false;
+$('resume-game').addEventListener('click', async () => {
+  sfx.unlock();
+  savedRooms = null; resumeErr = '';
+  openOverlay('resume');
+  try { savedRooms = (await fetchRooms()).rooms; } catch { savedRooms = []; resumeErr = 'Could not reach the game server.'; }
+  renderOverlay();
+});
+async function resume(code, how) {
+  if (!CODE_RE.test(code)) { resumeErr = 'Room codes are 4 characters, like JWH1.'; return renderOverlay(); }
+  let j;
+  try { j = await resumeRoom(code, how); } catch { j = { ok: false, err: 'Could not reach the game server.' }; }
+  if (!j.ok) { resumeErr = j.err; return renderOverlay(); }
+  if (how === 'host') {
+    location.href = j.busy ? `/play?room=${j.code}&busy=1` : `/play?room=${j.code}&role=host&key=${encodeURIComponent(j.hostKey)}`;
+    return;
+  }
+  creds = { code: j.code, tvKey: j.tvKey, hostKey: j.hostKey, at: Date.now() };
+  store.set(CRED_KEY, JSON.stringify(creds));
+  overlay = null; renderOverlay();
+  setupInit = false; showQr = true;
+  connect();
+}
+function leaveRoom(msg) {
+  store.del(CRED_KEY); if (conn) conn.close(); conn = null; S = null; creds = null;
+  overlay = null; renderOverlay(); setupInit = false; $('resume').hidden = true; show('s-home'); $('home-err').textContent = msg || '';
+}
 
 function connect() {
   if (conn) conn.close();
@@ -44,7 +75,8 @@ function connect() {
   conn = new Conn({
     code: creds.code, role: 'tv', key: creds.tvKey,
     onHello: (m) => { ai = m.ai; },
-    onState: (s) => { const first = !S; S = s; if (first) lastEvent = s.event ? s.event.id : 0; render(); },
+    onState: (s) => { const first = !S; S = s; if (first) lastEvent = s.event ? s.event.id : 0; render(); if (first && showQr) { showQr = false; openOverlay('join'); } },
+    onMsg: (m) => { if (m.t === 'room-deleted') leaveRoom('That room was deleted.'); },
     onStatus: (st) => { $('net').hidden = st === 'online'; $('net').textContent = st === 'dead' ? 'Room closed' : 'Reconnecting...'; },
     onFatal: (msg) => { store.del(CRED_KEY); creds = null; conn = null; S = null; $('resume').hidden = true; show('s-home'); $('home-err').textContent = msg; },
   });
@@ -136,6 +168,7 @@ function renderSetup() {
   renderTune();
   $('setup-err').textContent = S.gen && S.gen.status === 'error' ? S.gen.error : $('setup-err').dataset.local || '';
   $('demo-note').hidden = ai;
+  $('board-toggle').checked = !!st.leaderboard;
   put($('join-card'), joinCard(false));
 }
 let topicTimer = null, sentTopic = null, topicTypedAt = 0;
@@ -199,6 +232,7 @@ $('style-checks').addEventListener('change', () => {
   const styles = [...document.querySelectorAll('#style-checks input')].filter((x) => x.checked).map((x) => x.dataset.style);
   setting({ tune: { ...curTune(), styles } });
 });
+$('board-toggle').addEventListener('change', () => setting({ leaderboard: $('board-toggle').checked }));
 $('size-seg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setting({ size: b.dataset.size }); });
 $('mode-seg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setting({ mode: b.dataset.mode }); });
 $('teams-seg').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setting({ teams: Number(b.dataset.teams) }); });
@@ -403,10 +437,17 @@ function renderOver() {
     <h2 class="champ">${!top ? 'Thanks for playing' : tie ? 'It’s a tie!' : `${esc(top.name)} wins!`}</h2>
     ${S.final && S.final.response ? `<p>Final answer: <i>${esc(S.final.response)}</i></p>` : ''}
     <div class="podium">${ents.map((e, i) => `<div class="p${i === 0 ? ' first' : ''}"><span>${esc(e.name)}</span><b class="num">${money(e.score)}</b></div>`).join('')}</div>
+    ${standings()}
     <div class="after">
       ${b && b.shareCode ? `<div class="code">Board <b>${esc(b.shareCode)}</b></div>` : ''}
-      <div class="row"><button class="btn paper big" data-act="new-game">New board</button>${b && b.shareCode ? `<button class="btn on-hill big" data-act="replay" data-code="${esc(b.shareCode)}">Play this board again</button>` : ''}</div>
+      <div class="row"><button class="btn paper big" data-act="new-game">New board</button>${b && b.shareCode && !S.saved ? `<button class="btn on-hill big" data-act="replay" data-code="${esc(b.shareCode)}">Play this board again</button>` : ''}</div>
     </div>`);
+}
+
+// The running leaderboard: every finished game in this room added up.
+function standings() {
+  if (!S.settings.leaderboard || !S.totals.length) return '';
+  return `<div class="standings"><span class="menu-lab">All-time</span>${S.totals.slice(0, 8).map((t) => `<span class="std"><b>${esc(t.name)}</b> ${money(t.score)} · ${t.wins} ${t.wins === 1 ? 'win' : 'wins'}</span>`).join('')}</div>`;
 }
 
 /* ---------------- actions ---------------- */
@@ -435,10 +476,23 @@ function openOverlay(kind) { overlay = kind; setMenu(false); renderOverlay(); }
 function closeOverlay() { overlay = null; renderOverlay(); }
 function renderOverlay() {
   const wrap = $('overlay');
-  if (!overlay || !creds) { wrap.hidden = true; return; }
+  if (!overlay || (!creds && overlay !== 'resume')) { wrap.hidden = true; return; }
   wrap.hidden = false;
   let h = '';
-  if (overlay === 'join') h = `<div class="qr big">${qrSvg(joinUrl())}</div><p class="ov-code">${esc(location.host)}/play &middot; <b>${esc(creds.code)}</b></p><button class="btn primary" data-close>Done</button>`;
+  if (overlay === 'resume') {
+    const typed = $('resume-in') ? $('resume-in').value : '';
+    const phone = matchMedia('(pointer: coarse)').matches;
+    const show = `<button type="button" class="btn ${phone ? 'line' : 'primary'}" data-resume="screen">Show it on this screen</button>`;
+    const host = `<button type="button" class="btn ${phone ? 'primary' : 'line'}" data-resume="host">Host on this phone</button>`;
+    h = `<h3>Resume the game</h3>${savedRooms ? roomButtons(savedRooms) : '<p>Looking for saved games...</p>'}
+      <input id="resume-in" maxlength="4" placeholder="Code, like JWH1" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Room code" value="${esc(typed)}">
+      <div class="row">${phone ? host + show : show + host}</div>
+      <p class="setup-err" role="alert">${esc(resumeErr)}</p><button type="button" class="btn line" data-close>Cancel</button>`;
+    put($('ov'), h);
+    return;
+  }
+  if (overlay === 'delete') h = `<h3>Delete ${esc(creds.code)}?</h3><p>Its questions, scores and leaderboard are gone for good.</p><div class="row"><button type="button" class="btn bad" id="delete-room">Delete room</button><button class="btn line" data-close>Keep it</button></div>`;
+  else if (overlay === 'join') h = `<div class="qr big">${qrSvg(joinUrl())}</div><p class="ov-code">${esc(location.host)}/play &middot; <b>${esc(creds.code)}</b></p><button class="btn primary" data-close>Done</button>`;
   else if (overlay === 'host') h = `<h3>Host phone</h3><div class="qr big">${qrSvg(hostUrl())}</div><p>Sees every answer. Keep it away from players.</p><button class="btn primary" data-close>Done</button>`;
   else if (overlay === 'confirm-new') h = `<h3>Start over?</h3><p>Scores reset and everyone stays in the room.</p><div class="row"><button class="btn bad" data-act="new-game" data-close>Start over</button><button class="btn line" data-close>Keep playing</button></div>`;
   else if (overlay === 'confirm-leave') h = `<h3>Close this room?</h3><p>This screen goes back to the start. Phones stay connected to the old room until they leave.</p><div class="row"><button class="btn bad" id="leave-room">Close room</button><button class="btn line" data-close>Keep playing</button></div>`;
@@ -446,7 +500,12 @@ function renderOverlay() {
 }
 $('overlay').addEventListener('click', (e) => {
   if (e.target === $('overlay') || e.target.closest('[data-close]')) setTimeout(closeOverlay, 0);
-  if (e.target.closest('#leave-room')) { store.del(CRED_KEY); if (conn) conn.close(); conn = null; S = null; creds = null; closeOverlay(); setupInit = false; $('resume').hidden = true; show('s-home'); }
+  if (e.target.closest('#leave-room')) leaveRoom();
+  if (e.target.closest('#delete-room')) { conn.request({ t: 'delete-room' }).then(fail); closeOverlay(); }
+  const pick = e.target.closest('[data-room]');
+  if (pick) { $('resume-in').value = pick.dataset.room; document.querySelectorAll('.room-pick').forEach((b) => b.setAttribute('aria-pressed', String(b === pick))); }
+  const how = e.target.closest('[data-resume]');
+  if (how) resume(cleanCode($('resume-in').value), how.dataset.resume);
 });
 $('mute').addEventListener('click', () => { sfx.setMuted(!sfx.isMuted()); syncMute(); });
 function syncMute() { $('mute-l').textContent = sfx.isMuted() ? 'Sound off' : 'Sound on'; }
@@ -470,6 +529,7 @@ function renderMenu() {
   $('menu-board-code').textContent = code || '';
   $('mi-final').hidden = !(S && S.phase === 'board');
   $('mi-new').hidden = !(S && S.phase !== 'setup');
+  $('mi-delete').hidden = !(S && S.saved);
 }
 $('burger').addEventListener('click', () => setMenu(!menuOpen));
 $('menu-panel').addEventListener('click', (e) => { if (e.target.closest('[data-act]')) setMenu(false); });

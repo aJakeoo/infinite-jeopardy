@@ -276,3 +276,27 @@ body.in-game.mouse .menu .burger, body.in-game .menu .burger:focus-visible, body
   .screen, .tile, .answer, .dd-title, .buzzer-name, .over .champ, .toast { animation: none !important; transition: none !important; }
 }
 .lobby:empty { display: none; }
+
+/* ---------------- saved rooms and the running leaderboard ---------------- */
+.home-actions { flex-wrap: wrap; }
+.rooms { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .6em; width: 100%; }
+.room-pick { border: 1.5px solid rgba(31, 58, 92, .25); background: var(--paper-2); border-radius: .7em; padding: .6em .3em; color: var(--ink); display: grid; gap: .15em; }
+.room-pick b { font: 600 1.4em/1 var(--f-body); letter-spacing: .12em; }
+.room-pick small { color: var(--muted); font-size: .75em; }
+.room-pick[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.room-pick[aria-pressed="true"] small { color: var(--paper); }
+.ov #resume-in { max-width: 14em; text-align: center; text-transform: uppercase; letter-spacing: .12em; }
+.ov #resume-in::placeholder { text-transform: none; letter-spacing: normal; }
+.ov .setup-err:empty { display: none; }
+.lb-check { justify-self: start; }
+.standings { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .5em; margin: 1em auto 0; max-width: 85%; }
+.standings .std { background: rgba(244, 236, 224, .75); color: var(--ink); border-radius: 999px; padding: .3em .9em; font-size: .9em; }
+/* A phone held upright: the home screen and its pop-ups use the whole screen, not the 16:9 stage. */
+@media (orientation: portrait) {
+  .stage:has(#s-home.on) { width: 100vw; height: 100vh; height: 100dvh; font-size: 4cqw; }
+  .stage:has(#s-home.on) .home-logo { font-size: 3.4em; white-space: normal; }
+  .stage:has(#s-home.on) .home-actions { flex-direction: column; align-items: center; margin-top: 2em; }
+  .overlay { font-size: 16px; }
+  .ov { width: 92%; padding: 1.4em 1.1em; }
+  .rooms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

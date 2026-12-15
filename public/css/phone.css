@@ -233,3 +233,16 @@ body.host .stagep.fit { overflow: visible; gap: 10px; padding-bottom: 4px; } /* 
 body.host .sect { color: var(--umber); opacity: .7; }
 body.host .pnone { color: var(--umber); }
 .pchips { margin-top: 10px; }
+
+/* ---------------- saved rooms ---------------- */
+.rooms { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.room-pick { border: 1.5px solid rgba(31, 58, 92, .25); background: var(--paper-2); border-radius: 12px; padding: 10px 4px; color: var(--ink); display: grid; gap: 3px; }
+.room-pick b { font: 600 22px/1 var(--f-body); letter-spacing: .12em; }
+.room-pick small { color: var(--muted); font-size: 12px; }
+#resume-form { display: grid; gap: 8px; }
+#resume-in { text-align: center; text-transform: uppercase; letter-spacing: .12em; }
+#resume-in::placeholder { text-transform: none; letter-spacing: normal; }
+.sheet-card { max-height: 100%; overflow: auto; }
+#resume-err:empty { display: none; }
+.hs-lb { justify-self: start; }
+.hs-note { margin: -4px 0 0; font-size: 13px; color: var(--muted); }

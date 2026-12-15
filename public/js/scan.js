@@ -68,7 +68,7 @@ export function readGameLink(text) {
   try {
     const u = new URL(text, location.origin);
     if (!/\/play\/?$/.test(u.pathname)) return null;
-    const room = (u.searchParams.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+    const room = (u.searchParams.get('room') || '').toUpperCase().replace(/[^A-Z1-9]/g, '').slice(0, 4);
     if (room.length !== 4) return null;
     const key = u.searchParams.get('key');
     return { room, host: u.searchParams.get('role') === 'host' && !!key, key, sameOrigin: u.origin === location.origin, href: u.href };

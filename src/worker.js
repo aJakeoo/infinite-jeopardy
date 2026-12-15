@@ -1,14 +1,17 @@
 // Cloudflare Worker entry: serves the static site (public/) and the game API.
 //   POST /api/rooms                 -> { code, tvKey, hostKey }
+//   GET  /api/rooms                 -> { rooms: [{ code, lastPlayed }], max }   (the saved rooms)
+//   POST /api/rooms/:code/host      -> resume on this phone: { hostKey }, or { busy } while a host is connected
+//   POST /api/rooms/:code/screen    -> resume on this TV: { tvKey, hostKey }
 //   GET  /api/rooms/:code/ws        -> WebSocket into the room's Durable Object
 //   GET  /api/boards/:shareCode     -> { ok, board } (does the board code exist?)
 //   GET  /api/health                -> { ok, ai }
 import * as G from './game.js';
 import { generateBoard, UserError } from './boards.js';
+import * as M from './memory.js';
 
-const ROOM_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
 const SHARE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const ROOM_TTL_MS = 12 * 60 * 60 * 1000;
+const registry = (env) => env.REGISTRY.get(env.REGISTRY.idFromName('global'));
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const randCode = (alphabet, n) => {
@@ -24,9 +27,13 @@ export default {
     try {
       if (parts[0] !== 'api') return env.ASSETS.fetch(req);
       if (parts[1] === 'health') return json({ ok: true, ai: !!env.ANTHROPIC_API_KEY });
+      if (parts[1] === 'rooms' && parts.length === 2 && req.method === 'GET') {
+        const r = await registry(env).fetch('https://registry/list');
+        return json(await r.json());
+      }
       if (parts[1] === 'rooms' && parts.length === 2 && req.method === 'POST') {
         for (let i = 0; i < 8; i++) {
-          const code = randCode(ROOM_ALPHABET, 4);
+          const code = M.roomCode();
           const stub = env.ROOM.get(env.ROOM.idFromName(code));
           const r = await stub.fetch('https://room/init', { method: 'POST', body: JSON.stringify({ code, tvKey: randKey(), hostKey: randKey() }) });
           if (r.status === 200) return json(await r.json());
@@ -35,9 +42,15 @@ export default {
       }
       if (parts[1] === 'rooms' && parts[3] === 'ws') {
         const code = (parts[2] || '').toUpperCase();
-        if (!/^[A-Z]{4}$/.test(code)) return json({ ok: false, err: 'Room codes are 4 letters.' }, 400);
+        if (!M.ROOM_CODE_RE.test(code)) return json({ ok: false, err: 'Room codes are 4 characters, like JWH1.' }, 400);
         if (req.headers.get('Upgrade') !== 'websocket' && !req.headers.get('x-probe')) return json({ ok: false, err: 'Expected a WebSocket.' }, 426);
         return env.ROOM.get(env.ROOM.idFromName(code)).fetch(req);
+      }
+      if (parts[1] === 'rooms' && (parts[3] === 'host' || parts[3] === 'screen') && req.method === 'POST') {
+        const code = (parts[2] || '').toUpperCase();
+        if (!M.ROOM_CODE_RE.test(code)) return json({ ok: false, err: 'Room codes are 4 characters, like JWH1.' }, 400);
+        const r = await env.ROOM.get(env.ROOM.idFromName(code)).fetch(`https://room/resume-${parts[3]}`, { method: 'POST' });
+        return json(await r.json(), r.status);
       }
       if (parts[1] === 'boards' && parts[2]) {
         const code = parts[2].toUpperCase();
@@ -63,6 +76,7 @@ export class Room {
     ctx.blockConcurrencyWhile(async () => {
       this.s = (await ctx.storage.get('state')) || null;
       this.keys = (await ctx.storage.get('keys')) || null;
+      this.history = (await ctx.storage.get('history')) || [];
     });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('{"t":"hb"}', '{"t":"hb"}'));
   }
@@ -75,8 +89,16 @@ export class Room {
       this.s = G.newRoom(code, Date.now());
       this.keys = { tvKey, hostKey };
       await this.ctx.storage.put({ state: this.s, keys: this.keys });
-      await this.ctx.storage.setAlarm(Date.now() + ROOM_TTL_MS);
+      await this.ctx.storage.setAlarm(Date.now() + M.TEMP_TTL_MS);
       return json({ ok: true, code, tvKey, hostKey });
+    }
+    if (url.pathname.startsWith('/resume-')) {
+      if (!this.s || !this.s.saved) return json({ ok: false, err: 'No saved room has that code.' }, 404);
+      const { code } = this.s;
+      if (url.pathname === '/resume-screen') return json({ ok: true, code, tvKey: this.keys.tvKey, hostKey: this.keys.hostKey });
+      // Whoever resumes is the host, unless a host phone is connected right now: then they join and ask.
+      if (this.ctx.getWebSockets('host').some((w) => w.readyState === 1)) return json({ ok: true, code, busy: true });
+      return json({ ok: true, code, hostKey: this.keys.hostKey });
     }
     // WebSocket upgrade
     if (!this.s) return json({ ok: false, err: 'That room does not exist. Check the code on the TV.' }, 404);
@@ -122,6 +144,7 @@ export class Room {
       res = { ok: false, err: 'Something went wrong on the server.' };
     }
     if (m.rid) ws.send(JSON.stringify({ t: 'ack', rid: m.rid, ok: !!(res && res.ok !== false), err: res && res.err, reason: res && res.reason, key: res && res.key, asked: res && res.asked }));
+    if (!this.s) return; // the room was just deleted
     this.s.lastActivity = now;
     if (changed) await this.commit();
   }
@@ -150,6 +173,8 @@ export class Room {
       case 'host-answer': return isHost ? this.answerHost(m) : { ok: false, err: 'Only the host can answer that.', quiet: true };
     }
     if (!ctrl) return deny;
+    if (m.t === 'delete-room') return this.deleteRoom();
+    if (m.t === 'privacy') return isHost ? this.setPrivate(!!m.private) : { ok: false, err: 'Only the host can change that.' };
     switch (m.t) {
       case 'settings': return G.setSettings(s, m.settings || {});
       case 'generate': return this.generate(m, a, now);
@@ -216,7 +241,7 @@ export class Room {
     s.phase = 'generating';
     await this.commit();
     // Generate in the background so the socket stays responsive.
-    this.ctx.waitUntil(this.runGeneration({ topic, age, size: s.settings.size, tune: s.settings.tune }));
+    this.ctx.waitUntil(this.runGeneration({ topic, age, size: s.settings.size, tune: s.settings.tune, history: this.history }));
     return { ok: true, quiet: true };
   }
 
@@ -225,7 +250,7 @@ export class Room {
     try { board = await generateBoard(this.env, req); }
     catch (e) { error = e instanceof UserError ? e.message : 'Could not make a board. Try again.'; if (!(e instanceof UserError)) console.error(e); }
     const s = this.s, now = Date.now();
-    if (s.phase !== 'generating') return;
+    if (!s || s.phase !== 'generating') return;
     if (!board) {
       s.phase = 'setup';
       s.gen = { ...s.gen, status: 'error', error };
@@ -258,6 +283,8 @@ export class Room {
     const j = await r.json();
     if (!j.ok) return { ok: false, err: 'No board has that code.' };
     const b = j.board;
+    const repeats = M.repeatsOnBoard(M.answerIndex(this.history), b);
+    if (repeats) return { ok: false, err: `This room has already had ${repeats} of that board's answers. Make a new board.` };
     const size = `${b.categories.length}x${b.categories[0].clues.length}`;
     if (G.SIZES[size]) s.settings.size = size;
     G.setBoard(s, { ...b, shareCode: code }, now);
@@ -271,7 +298,7 @@ export class Room {
       const wait = Math.max(0, s.current.windowEnd - Date.now()) + 2;
       this.resolveTimer = setTimeout(async () => {
         this.resolveTimer = null;
-        if (G.tick(this.s, Date.now())) await this.commit();
+        if (this.s && G.tick(this.s, Date.now())) await this.commit();
       }, wait);
     }
   }
@@ -279,7 +306,8 @@ export class Room {
   async alarm() {
     const now = Date.now();
     if (!this.s) return;
-    if (now - this.s.lastActivity > ROOM_TTL_MS && this.ctx.getWebSockets().length === 0) {
+    if (now >= this.expiresAt() && this.ctx.getWebSockets().length === 0) {
+      if (this.s.saved) await this.registry('remove');
       await this.ctx.storage.deleteAll();
       this.s = null;
       return;
@@ -290,34 +318,78 @@ export class Room {
 
   async armAlarm() {
     const wake = G.nextWake(this.s);
-    const fallback = Date.now() + ROOM_TTL_MS;
+    const fallback = Math.max(this.expiresAt(), Date.now() + 3600 * 1000);
     await this.ctx.storage.setAlarm(wake ? Math.max(Date.now() + 5, wake + 2) : fallback);
+  }
+
+  // A saved room lasts 30 days from its last game; a room that never asked a clue lasts 12 idle hours.
+  expiresAt() {
+    return this.s.saved ? this.s.lastPlayed + M.SAVED_TTL_MS : this.s.lastActivity + M.TEMP_TTL_MS;
+  }
+
+  async registry(action) {
+    const r = await registry(this.env).fetch(`https://registry/${action}`, { method: 'POST', body: JSON.stringify({ code: this.s.code, private: !!this.s.private }) });
+    return r.json();
+  }
+
+  // Remembers every clue the room has shown. The first one also claims one of the saved-room slots.
+  async remember() {
+    const seen = new Set(this.history.slice(-50).map((h) => `${h.q}|${h.a}`));
+    const fresh = M.shownClue(this.s).filter((h) => !seen.has(`${h.q}|${h.a}`));
+    if (!fresh.length) return;
+    this.history = [...this.history, ...fresh].slice(-M.HISTORY_MAX);
+    await this.ctx.storage.put('history', this.history);
+    this.s.lastPlayed = Date.now();
+    this.s.saved = (await this.registry('touch')).ok;
+  }
+
+  // A private room is left off the Resume list; typing its code still opens it.
+  async setPrivate(on) {
+    this.s.private = on;
+    if (this.s.saved) await this.registry('privacy');
+    return { ok: true };
+  }
+
+  async deleteRoom() {
+    await this.registry('remove');
+    const msg = JSON.stringify({ t: 'room-deleted' });
+    const sockets = this.ctx.getWebSockets();
+    this.s = null; this.history = [];
+    await this.ctx.storage.deleteAll();
+    await this.ctx.storage.deleteAlarm();
+    // The reply to whoever asked goes out first, then everyone is told and dropped.
+    setTimeout(() => { for (const w of sockets) { try { w.send(msg); w.close(1000, 'deleted'); } catch { /* closing */ } } }, 20);
+    return { ok: true, quiet: true };
   }
 
   async webSocketClose(ws) { await this.dropSocket(ws); }
   async webSocketError(ws) { await this.dropSocket(ws); }
   async dropSocket(ws) {
     const a = ws.deserializeAttachment() || {};
+    if (this.s && a.role === 'tv') return this.broadcast(ws); // host phones show whether a screen is connected
     if (!this.s || !a.pid) return;
     const still = this.ctx.getWebSockets(`p:${a.pid}`).some((w) => w !== ws && w.readyState === 1);
     if (!still && G.setConnected(this.s, a.pid, false, Date.now())) await this.commit();
   }
 
   async commit() {
+    await this.remember();
+    G.recordResults(this.s);
     await this.ctx.storage.put('state', this.s);
     await this.armAlarm();
     this.broadcast();
     this.scheduleResolve();
   }
 
-  broadcast() {
+  broadcast(gone) {
     const now = Date.now();
     const cache = {};
+    const tv = this.ctx.getWebSockets('tv').some((w) => w !== gone && w.readyState === 1);
     for (const ws of this.ctx.getWebSockets()) {
-      if (ws.readyState !== 1) continue;
+      if (ws === gone || ws.readyState !== 1) continue;
       const a = ws.deserializeAttachment() || {};
       const k = a.role === 'player' ? `p:${a.pid}` : a.role;
-      if (!cache[k]) cache[k] = JSON.stringify({ t: 'state', now, s: G.view(this.s, a.role, a.pid) });
+      if (!cache[k]) cache[k] = JSON.stringify({ t: 'state', now, s: { ...G.view(this.s, a.role, a.pid), tv } });
       try { ws.send(cache[k]); } catch { /* socket closing */ }
     }
   }
@@ -337,6 +409,32 @@ export class BoardVault {
     }
     const board = await this.ctx.storage.get('board');
     return board ? json({ ok: true, board }) : json({ ok: false, err: 'No board has that code.' }, 404);
+  }
+}
+
+/* ======================================================================
+   Registry: one object holding the list of saved rooms (8 at most).
+   ====================================================================== */
+export class Registry {
+  constructor(ctx) { this.ctx = ctx; }
+  async fetch(req) {
+    const url = new URL(req.url);
+    const rooms = (await this.ctx.storage.get('rooms')) || {};
+    const now = Date.now();
+    for (const [code, r] of Object.entries(rooms)) if (now - r.lastPlayed > M.SAVED_TTL_MS) delete rooms[code];
+    if (url.pathname === '/list') {
+      const list = Object.entries(rooms).filter(([, r]) => !r.private).map(([code, r]) => ({ code, lastPlayed: r.lastPlayed })).sort((a, b) => b.lastPlayed - a.lastPlayed);
+      return json({ ok: true, rooms: list, used: Object.keys(rooms).length, max: M.MAX_ROOMS });
+    }
+    const body = await req.json();
+    const { code } = body;
+    let ok = true;
+    if (url.pathname === '/remove') delete rooms[code];
+    else if (url.pathname === '/privacy') { if (rooms[code]) rooms[code].private = !!body.private; }
+    else if (rooms[code] || Object.keys(rooms).length < M.MAX_ROOMS) rooms[code] = { lastPlayed: now, private: !!body.private };
+    else ok = false;
+    await this.ctx.storage.put('rooms', rooms);
+    return json({ ok });
   }
 }
 

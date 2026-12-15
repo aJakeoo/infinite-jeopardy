@@ -32,8 +32,9 @@
       <h1 class="logo home-logo">Infinite <i>Jeopardy</i></h1>
       <div class="home-actions">
         <button class="btn primary big" id="start">Start a game</button>
+        <button class="btn paper big" id="resume-game">Resume the game</button>
         <a class="btn paper big scan-join" id="join-link" href="/play?scan=1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>Join a game</a>
-        <button class="btn paper big" id="resume" hidden>Resume room <span id="resume-code"></span></button>
+        <button class="btn paper big" id="resume" hidden>Back to room <span id="resume-code"></span></button>
       </div>
       <p class="home-note" id="home-err" role="alert"></p>
     </div>
@@ -84,6 +85,7 @@
             <button type="button" role="radio" data-teams="2">2</button><button type="button" role="radio" data-teams="3">3</button><button type="button" role="radio" data-teams="4">4</button>
           </div></div>
       </div>
+      <label class="check lb-check"><input type="checkbox" id="board-toggle"><span>Running leaderboard</span></label>
       <div class="setup-go">
         <button type="submit" class="btn primary big" id="make">Make the board</button>
         <p class="setup-err" id="setup-err" role="alert"></p>
@@ -165,6 +167,7 @@
         <button class="mi" data-act="start-final" id="mi-final" hidden><span>Skip to Final Jeopardy</span></button>
         <button class="mi" data-overlay="confirm-new" id="mi-new"><span>Start over</span></button>
         <button class="mi warn" data-overlay="confirm-leave"><span>Close room</span></button>
+        <button class="mi warn" data-overlay="delete" id="mi-delete" hidden><span>Delete saved room</span></button>
       </div>
     </div>
   </nav>

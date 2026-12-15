@@ -12,7 +12,8 @@ Setup and deploy steps: **[SETUP.md](SETUP.md)**.
 
 ## How a game works
 
-1. Open the site on the TV and press **Start a game**. A QR code appears; the 4-letter room code lives in the
+1. Open the site on the TV and press **Start a game**. A QR code appears; the room code (3 letters and a
+   number, like JWH1) lives in the
    hamburger menu (top right), along with the join QR, host phone QR, sound, full screen and the board code.
 2. Phones scan the QR (or go to `/play` and type the room code) and type a name. Teams mode lets each phone pick a team.
 3. Type a topic (or roll the dice) and press **Make the board**. A progress bar runs while the AI writes it.
@@ -31,6 +32,20 @@ Setup and deploy steps: **[SETUP.md](SETUP.md)**.
 7. Two Daily Doubles on a classic board (one on a quick board): the player in control wagers on their phone.
 8. Final Jeopardy: everyone above $0 wagers and types an answer on their phone, then the TV reveals them lowest score first.
 9. Every board gets a 6-character code so it can be played again later for free.
+
+## Saved rooms
+
+- A room is **saved** once its first clue is played. It remembers every clue it has shown, and new boards in that room
+  do not reuse an answer (the AI is told the list, and the checker rejects and rewrites repeats).
+- **Resume the game** on a phone makes that person the host, right where the game was left. On the TV or laptop, the same
+  button opens the room and shows the join QR. If a host phone is already connected, the newcomer joins and asks instead.
+- Players keep their scores, even from a new phone if they type the same name.
+- **Running leaderboard** (a setup checkbox, solo play only) adds up every finished game in the room.
+- The host phone can make a game **Private** (the default is Public): it is left off the Resume list, and typing its
+  code still opens it.
+- At most **8 saved rooms** on the whole site, public ones listed to anyone who opens Resume. A room is deleted after 30 days with no
+  games, or from the menu with **Delete saved room**. When all 8 are taken, new rooms still play but are not kept.
+- With no AI key the two demo boards can repeat.
 
 **As an app.** On an iPhone, open `/play` in Safari, tap Share, then Add to Home Screen (the join screen has a
 "Get the app" link with these steps; Android shows an install prompt). Inside the app, **Scan the TV's QR** uses the
@@ -51,7 +66,8 @@ TV keyboard: `Space` continue/reveal, `R` reveal, `C` correct, `X` incorrect, `O
 |---|---|
 | `src/game.js` | The rules: a pure state machine (clues, buzzing, scoring, Daily Doubles, Final, teams, what each screen may see) |
 | `src/boards.js` | AI board generation, board validation (counts, leaked answers, duplicates), demo boards |
-| `src/worker.js` | Cloudflare Worker: static site, room API, `Room` / `BoardVault` / `Limiter` Durable Objects |
+| `src/worker.js` | Cloudflare Worker: static site, room API, `Room` / `BoardVault` / `Registry` / `Limiter` Durable Objects |
+| `src/memory.js`, `public/js/rooms.js` | Saved rooms: codes, answered-question memory, the Resume list |
 | `public/index.html`, `public/js/tv.js`, `public/css/tv.css` | The TV / laptop screen |
 | `public/play.html`, `public/js/phone.js`, `public/css/phone.css` | Player buzzer and host remote |
 | `public/js/net.js` | WebSocket client: reconnects, clock sync, request/ack |
@@ -64,10 +80,11 @@ TV keyboard: `Space` continue/reveal, `R` reveal, `C` correct, `X` incorrect, `O
 ```
 npm install
 npm run dev            # http://127.0.0.1:8787 (local Durable Objects, no Cloudflare account needed)
-npm test               # 38 rule and tuning tests
+npm test               # rule, tuning and room-memory tests
 npm run e2e            # plays full games in Chrome: TV + iPhones + host (needs npm run dev running)
 node test/e2e/host.mjs # the host phone sets up and runs a game, QR scanning, PWA files
 node test/e2e/hostfit.mjs # the host clue screen fits with no scrolling on 5 phone sizes; tap a name twice to undo
+node test/e2e/resume.mjs  # saved rooms: resume on phone and TV, leaderboard, the 8-room cap, delete (start with no saved rooms)
 node test/e2e/handoff.mjs # a player becomes the host from the menu; the current host says yes or no
 node test/e2e/live.mjs <url>  # on a deployed site: buzz line with 4 phones and 2 real AI boards
 node test/e2e/probe.mjs <url> kids space  # one real AI board, printed

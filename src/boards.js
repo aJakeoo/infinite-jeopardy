@@ -1,5 +1,6 @@
 // Board validation, demo boards, and AI board generation (Claude Haiku 5.5).
 import { SIZES, LIMITS } from './game.js';
+import { alreadyAsked, answerIndex } from './memory.js';
 import { audiencePrompt, BANDS, bandFor, cleanTune, ladder as ladderFor } from '../public/js/tuning.js';
 
 export const MODEL = 'claude-haiku-5-5';
@@ -29,7 +30,7 @@ const pct = (k) => (typeof k === 'number' && Number.isFinite(k) ? Math.min(100, 
 // Normalises a board and reports problems. Hard errors make the board unusable.
 // With a ladder (target percent known per row), each category is put in order of how well known
 // its clues are, and clues far off their row's target come back in `tuning` for a rewrite.
-export function validateBoard(raw, size, maxClue = 200, ladder = null) {
+export function validateBoard(raw, size, maxClue = 200, ladder = null, used = null) {
   const tuning = [];
   const { cols, rows } = SIZES[size] || SIZES['6x5'];
   const hard = [], soft = [], fixable = []; // fixable: problems tied to one clue, which a targeted rewrite can fix
@@ -67,6 +68,7 @@ export function validateBoard(raw, size, maxClue = 200, ladder = null) {
       if (!cl.response) flag(ci, ri, `${where}: response is missing.`);
       if (cl.clue.length > Math.max(60, Math.round(maxClue * 1.35))) flag(ci, ri, `${where}: clue is ${cl.clue.length} characters; keep it under ${maxClue} for this audience.`);
       else if (cl.clue.length > maxClue) soft.push(`${where}: clue is long for this audience.`);
+      if (used && alreadyAsked(used, cl.response)) flag(ci, ri, `${where}: this room has already had the answer "${coreAnswer(cl.response)}". Pick a completely different answer.`);
       const core = coreAnswer(cl.response).toLowerCase();
       if (core.length >= 4 && cl.clue.toLowerCase().includes(core)) flag(ci, ri, `${where}: the clue gives away the answer "${coreAnswer(cl.response)}".`);
       if (core) {
@@ -79,6 +81,7 @@ export function validateBoard(raw, size, maxClue = 200, ladder = null) {
   if (raw.final && raw.final.clue && raw.final.response) {
     final = { category: clean(raw.final.category, 40) || 'Final Jeopardy', clue: clean(raw.final.clue, 260), response: asQuestion(raw.final.response) };
     const core = coreAnswer(final.response).toLowerCase();
+    if (used && alreadyAsked(used, final.response)) flag(-1, -1, `Final: this room has already had the answer "${coreAnswer(final.response)}". Pick a completely different answer.`);
     if (core.length >= 4 && final.clue.toLowerCase().includes(core)) flag(-1, -1, 'Final: the clue gives away the answer.');
   } else soft.push('No Final Jeopardy clue.');
   const board = { title: clean(raw.title, 60), categories, final };
@@ -215,10 +218,17 @@ Rules for every board:
 - The request describes the audience: its reading level, how hard the easiest and hardest clues should be, and which clue styles to use. Follow it closely. A board that is too hard or too wordy for its audience is a failed board.
 - The final clue is the hardest on the board, with its own category name, and still fits the audience.`;
 
-export function userPrompt({ topic, age, size, tune }, feedback) {
+// The newest answers go to the AI; the checker compares against every one of them.
+const PROMPT_HISTORY = 1500;
+const usedList = (history) => (history && history.length
+  ? `\n\nThis room has played before. Never use any of these as an answer again, not even reworded; choose fresh ground:\n${history.slice(-PROMPT_HISTORY).map((h) => coreAnswer(h.a)).join('; ')}`
+  : '');
+
+export function userPrompt({ topic, age, size, tune, history }, feedback) {
   const { cols, rows } = SIZES[size] || SIZES['6x5'];
   const aud = audiencePrompt(age, tune, rows);
   let p = `Make a board about: ${topic}\n\n${aud.text}\n\nCategories: ${cols}\nClues per category: ${rows} (easiest first)\nAlso write one Final Jeopardy clue.\nGive the board a short title (under 40 characters).`;
+  p += usedList(history);
   if (feedback && feedback.length) p += `\n\nYour last attempt had these problems. Fix every one:\n- ${feedback.slice(0, 12).join('\n- ')}`;
   return p;
 }
@@ -246,7 +256,10 @@ export async function generateBoard(env, req, deps = {}) {
   });
   const client = deps.client || new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, timeout: 240_000, maxRetries: 1, ...(env.ANTHROPIC_BASE_URL ? { baseURL: env.ANTHROPIC_BASE_URL } : {}) });
   const FixSchema = z.object({ fixes: z.array(z.object({ id: z.number(), clue: z.string(), response: z.string() })) });
-  const MAX_CALLS = 3;
+  const history = req.history || [];
+  const used = history.length ? answerIndex(history) : null;
+  // A room with a long memory needs a few more rewrites before every answer is new.
+  const MAX_CALLS = used ? 6 : 3;
   // Time budget: a room is waiting. No new full attempt after NEW_CALL_MS, no rewrite after FIX_MS,
   // and each request may only use what is left of TOTAL_MS (at least 20 s).
   const t0 = Date.now(), TOTAL_MS = 200_000, NEW_CALL_MS = 100_000, FIX_MS = 130_000;
@@ -271,7 +284,7 @@ export async function generateBoard(env, req, deps = {}) {
       max_tokens: 32000, // Haiku 5.5 thinks by default and thinking counts toward this cap; leave it plenty of room
       // Thinking helps fact quality, but it once ran past the cap on a wordplay-heavy board; if that happens, write straight out.
       ...(cutOff ? { thinking: { type: 'disabled' } } : {}),
-      messages: [{ role: 'user', content: userPrompt({ topic, age, size, tune }, feedback) }],
+      messages: [{ role: 'user', content: userPrompt({ topic, age, size, tune, history }, feedback) }],
       // Effort 'high' was tried for Extreme: Haiku thought for minutes and the room was left waiting. Medium for every level.
       output_config: { effort: cutOff ? 'low' : 'medium', format: zodOutputFormat(Schema) },
     });
@@ -283,14 +296,14 @@ export async function generateBoard(env, req, deps = {}) {
       feedback = ['The answer was cut off or was not valid JSON. Keep clues shorter.'];
       continue;
     }
-    let v = validateBoard(res.parsed_output, size, maxClue, lad);
+    let v = validateBoard(res.parsed_output, size, maxClue, lad, used);
     if (v.board) {
       stats.offLadder = v.tuning.length;
       // A playable board with a few clues far off their row's difficulty: rewrite just those, once.
       if (v.tuning.length && v.tuning.length <= 8 && calls < MAX_CALLS && elapsed() < FIX_MS) {
         console.warn(`board call ${calls} off the ladder (${band}, level ${tune.level}): ${v.tuning.map((t) => t.msg).join(' | ')}`);
-        const fixed = await repairClues(call, FixSchema, zodOutputFormat, { ...v, fixable: v.tuning }, { topic, age, tune, rows: lad.length });
-        const v2 = fixed && validateBoard(fixed, size, maxClue, lad);
+        const fixed = await repairClues(call, FixSchema, zodOutputFormat, { ...v, fixable: v.tuning }, { topic, age, tune, history, rows: lad.length });
+        const v2 = fixed && validateBoard(fixed, size, maxClue, lad, used);
         if (v2 && v2.board) { stats.rewritten = v.tuning.length; return done(v2.board); }
       }
       return done(v.board);
@@ -298,14 +311,15 @@ export async function generateBoard(env, req, deps = {}) {
     console.warn(`board call ${calls} needs work (${band}): ${v.hard.join(' | ')}`);
     stats.notes.push(`call ${calls}: ${v.hard.length} problem${v.hard.length === 1 ? '' : 's'}: ${v.hard.slice(0, 3).join(' | ').slice(0, 300)}`);
     // A few bad clues: rewrite just those instead of the whole board (a full rewrite tends to make new mistakes).
-    if (v.fixable.length && v.fixable.length === v.hard.length && v.fixable.length <= 12 && calls < MAX_CALLS && elapsed() < FIX_MS) {
-      const fixed = await repairClues(call, FixSchema, zodOutputFormat, v, { topic, age, tune, rows: lad.length });
-      if (fixed) {
-        const v2 = validateBoard(fixed, size, maxClue, lad);
-        if (v2.board) return done(v2.board);
-        console.warn(`repair call ${calls} left (${band}): ${v2.hard.join(' | ')}`);
-        v = v2;
-      }
+    // With a room memory, keep rewriting while calls and time allow: a repeat is never accepted.
+    for (let pass = 0; pass < (used ? 3 : 1); pass++) {
+      if (!(v.fixable.length && v.fixable.length === v.hard.length && v.fixable.length <= (used ? 20 : 12) && calls < MAX_CALLS && elapsed() < FIX_MS)) break;
+      const fixed = await repairClues(call, FixSchema, zodOutputFormat, v, { topic, age, tune, history, rows: lad.length });
+      if (!fixed) break;
+      const v2 = validateBoard(fixed, size, maxClue, lad, used);
+      if (v2.board) return done(v2.board);
+      console.warn(`repair call ${calls} left (${band}): ${v2.hard.join(' | ')}`);
+      v = v2;
     }
     last = v;
     feedback = v.hard;
@@ -316,7 +330,7 @@ export async function generateBoard(env, req, deps = {}) {
 }
 
 // Rewrites only the clues the checker flagged, keeping the rest of the board.
-async function repairClues(call, FixSchema, zodOutputFormat, v, { topic, age, tune, rows }) {
+async function repairClues(call, FixSchema, zodOutputFormat, v, { topic, age, tune, history, rows }) {
   const b = structuredClone(v.draft);
   const items = v.fixable.map((f, id) => {
     const cat = f.c < 0 ? null : b.categories[f.c];
@@ -325,7 +339,7 @@ async function repairClues(call, FixSchema, zodOutputFormat, v, { topic, age, tu
   });
   const taken = new Set();
   b.categories.forEach((c) => c.clues.forEach((x) => taken.add(coreAnswer(x.response))));
-  const prompt = `Replace these clues on a board about: ${topic}\n\n${audiencePrompt(age, tune, rows).text}\n\nFor each one, write a new clue and response for the same category, at the difficulty the problem names (otherwise the same difficulty). The clue must never contain the answer or a form of it. Every new response must be different from all of these responses already on the board: ${[...taken].join('; ')}.\n\n${items.map((i) => i.text).join('\n')}`;
+  const prompt = `Replace these clues on a board about: ${topic}\n\n${audiencePrompt(age, tune, rows).text}\n\nFor each one, write a new clue and response for the same category, at the difficulty the problem names (otherwise the same difficulty). The clue must never contain the answer or a form of it. Every new response must be different from all of these responses already on the board: ${[...taken].join('; ')}.\n\n${items.map((i) => i.text).join('\n')}${usedList(history)}`;
   const res = await call({ max_tokens: 16000, messages: [{ role: 'user', content: prompt }], output_config: { effort: 'low', format: zodOutputFormat(FixSchema) } });
   if (!res || !res.parsed_output || !Array.isArray(res.parsed_output.fixes)) return null;
   for (const fx of res.parsed_output.fixes) {

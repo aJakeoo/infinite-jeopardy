@@ -74,7 +74,7 @@ async function game1() {
   console.log('\n== Game 1: classic board, 3 players, host phone ==');
   const tv = await newPage('tv', { viewport: { width: 1920, height: 1080 } });
   const creds = await createRoom(tv);
-  ok('room code is 4 letters', /^[A-Z]{4}$/.test(creds.code), creds.code);
+  ok('room code is 3 letters and a number', /^[A-Z]{3}[1-9]$/.test(creds.code), creds.code);
   ok('setup shows a QR code', await tv.locator('#join-card .qr svg').count() === 1);
   ok('setup shows the demo-board note when there is no AI key', await tv.locator('#demo-note:not([hidden])').count() === 1);
   await shot(tv, 'tv-setup-empty');
@@ -270,11 +270,17 @@ async function game1() {
   const champ = await tv.locator('.champ').innerText();
   ok('game over names a winner', /wins|tie/.test(champ), champ);
 
-  // Replay the same board by code
-  await tv.click('[data-act="replay"]');
-  await waitScreen(tv, 's-board', 8000);
-  ok('"Play this board again" reloads the same board', (await tv.locator('#menu-board-code').textContent()) === shareCode);
-  ok('scores reset for the replay', !(await tv.locator('#scores').innerText()).match(/\$[1-9]/));
+  // A saved room never repeats itself: no replay button, and loading the same board is refused
+  ok('a saved room offers no replay of a played board', await tv.locator('[data-act="replay"]').count() === 0);
+  await tv.click('#over [data-act="new-game"]');
+  await waitScreen(tv, 's-setup');
+  await tv.click('#loadcode summary');
+  await tv.fill('#code-in', shareCode);
+  await tv.click('#load');
+  await tv.waitForFunction(() => /already had/.test(document.getElementById('setup-err').textContent), null, { timeout: 8000 }).catch(() => {});
+  ok('loading the played board again is refused', /already had/.test(await tv.locator('#setup-err').innerText()));
+  ok('scores reset for the next game', !(await tv.locator('#join-card').innerText()).match(/\$[1-9]/));
+  await makeBoard(tv, 'ocean', null);
 
   // A player leaves via the menu
   await phones[2].click('#menu-btn');

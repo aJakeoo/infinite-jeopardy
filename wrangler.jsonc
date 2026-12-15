@@ -13,11 +13,13 @@
     "bindings": [
       { "name": "ROOM", "class_name": "Room" },
       { "name": "VAULT", "class_name": "BoardVault" },
-      { "name": "LIMITER", "class_name": "Limiter" }
+      { "name": "LIMITER", "class_name": "Limiter" },
+      { "name": "REGISTRY", "class_name": "Registry" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["Room", "BoardVault", "Limiter"] }
+    { "tag": "v1", "new_sqlite_classes": ["Room", "BoardVault", "Limiter"] },
+    { "tag": "v2", "new_sqlite_classes": ["Registry"] }
   ],
   "vars": {
     // Spending guards for the AI. Raise them once you have watched a few days of use.

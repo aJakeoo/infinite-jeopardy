@@ -2,6 +2,7 @@
 import { Conn, storage, esc, money, put } from './net.js';
 import * as sfx from './sfx.js';
 import { rollTopic } from './topics.js';
+import { fetchRooms, resumeRoom, roomButtons, cleanCode, CODE_RE } from './rooms.js';
 import { scanQR, canScan, readGameLink } from './scan.js';
 import { STYLES, STYLE_IDS, BANDS, LEVELS, AGE_PRESETS, bandFor, defaultTune, cleanTune, composeAges, splitAges } from './tuning.js';
 
@@ -27,7 +28,7 @@ const PID = ROLE === 'player' ? pid() : null;
 /* ---------------- join ---------------- */
 function boot() {
   document.body.classList.toggle('host', ROLE === 'host');
-  const urlRoom = (params.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+  const urlRoom = cleanCode(params.get('room'));
   if (ROLE === 'host') {
     if (!urlRoom || !HOST_KEY) { showJoin('That host link is missing its room or key. Open it again from the TV.'); return; }
     // Remember the host link so the installed app can go straight back to hosting.
@@ -40,6 +41,8 @@ function boot() {
   try { saved = JSON.parse(store.get('ij-player') || 'null'); } catch {}
   $('room').value = urlRoom || (saved && saved.code) || '';
   $('name').value = (saved && saved.name) || '';
+  // Someone is already hosting the room this phone tried to resume: join, then ask from the menu.
+  if (params.has('busy')) { showJoin('Someone is already hosting. Join, then tap “Become the host” in the menu.'); return; }
   // Coming back to the same room (refresh, phone locked, tab closed): rejoin automatically.
   if (saved && saved.code && saved.name && (!urlRoom || urlRoom === saved.code) && Date.now() - (saved.at || 0) < 12 * 3600 * 1000) {
     joinGame(saved.code, saved.name, true);
@@ -79,12 +82,33 @@ async function startScan() {
   if (ROLE === 'host') return;
   let h = null;
   try { h = JSON.parse(store.get('ij-host') || 'null'); } catch {}
-  if (!h || !h.room || !h.key || Date.now() - (h.at || 0) > 12 * 3600 * 1000) return;
+  if (!h || !h.room || !h.key || Date.now() - (h.at || 0) > 30 * 24 * 3600 * 1000) return;
   const b = $('host-resume');
   b.textContent = `Back to hosting ${h.room}`;
   b.hidden = false;
   b.addEventListener('click', () => { location.href = `/play?room=${h.room}&role=host&key=${encodeURIComponent(h.key)}`; });
 })();
+
+/* resume a saved game: whoever does this is the host, and the TV opens the same room for the QR */
+$('resume-game').addEventListener('click', async () => {
+  sfx.unlock();
+  openSheet('<h3>Resume the game</h3><p>Looking for saved games...</p><button class="btn line wide" data-m="close">Cancel</button>');
+  let rooms = [];
+  try { rooms = (await fetchRooms()).rooms; } catch {}
+  if ($('sheet').hidden) return;
+  put($('sheet-card'), `<h3>Resume the game</h3><p>You will be the host.</p>${roomButtons(rooms)}
+    <form class="form" id="resume-form"><input id="resume-in" maxlength="4" placeholder="Code, like JWH1" autocapitalize="characters" autocomplete="off" spellcheck="false" aria-label="Room code"><button class="btn primary wide">Host this game</button></form>
+    <p class="err" id="resume-err" role="alert"></p><button type="button" class="btn line wide" data-m="close">Cancel</button>`);
+});
+async function resumeAsHost(code) {
+  if (!CODE_RE.test(code)) { $('resume-err').textContent = 'Room codes are 4 characters, like JWH1.'; return; }
+  let j;
+  try { j = await resumeRoom(code, 'host'); } catch { j = { ok: false, err: 'Could not reach the game server.' }; }
+  if (!j.ok) { $('resume-err').textContent = j.err; return; }
+  location.href = j.busy ? `/play?room=${j.code}&busy=1` : `/play?room=${j.code}&role=host&key=${encodeURIComponent(j.hostKey)}`;
+}
+$('sheet').addEventListener('click', (e) => { const b = e.target.closest('[data-room]'); if (b) resumeAsHost(b.dataset.room); });
+$('sheet').addEventListener('submit', (e) => { if (e.target.id === 'resume-form') { e.preventDefault(); resumeAsHost(cleanCode($('resume-in').value)); } });
 
 /* install as an app: Android/Chrome gets the real prompt, iPhone gets the Share steps */
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
@@ -102,7 +126,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
 function showGame() { $('v-join').hidden = true; $('v-game').hidden = false; }
 
 $('room').addEventListener('input', () => {
-  const v = $('room').value.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 4);
+  const v = cleanCode($('room').value);
   if ($('room').value !== v) $('room').value = v;
   if (v.length === 4 && document.activeElement === $('room')) $('name').focus();
 });
@@ -111,7 +135,7 @@ $('join-form').addEventListener('submit', (e) => {
   sfx.unlock();
   const code = $('room').value.trim().toUpperCase();
   const name = $('name').value.replace(/\s+/g, ' ').trim();
-  if (!/^[A-Z]{4}$/.test(code)) { $('join-err').textContent = 'Room codes are 4 letters. Check the TV.'; $('room').focus(); return; }
+  if (!CODE_RE.test(code)) { $('join-err').textContent = 'Room codes are 4 characters. Check the TV.'; $('room').focus(); return; }
   if (!name) { $('join-err').textContent = 'Type your name.'; $('name').focus(); return; }
   joinGame(code, name, false);
 });
@@ -462,6 +486,8 @@ function renderHost() {
   // While a clue is live the screen must fit without scrolling, so scores wait for the board or the reveal.
   const live = ['reading', 'open', 'answering', 'dd-wager', 'dd-clue'].includes(ph) && !!c;
   $('stagep').classList.toggle('fit', live);
+  if (!live) h = tvHint() + h;
+  if (ph === 'over' && S.settings.leaderboard && S.totals.length) h += `<p class="sect">All-time</p><div class="flist">${S.totals.map((t) => `<div class="row"><span>${esc(t.name)}</span><span>${money(t.score)} &middot; ${t.wins} ${t.wins === 1 ? 'win' : 'wins'}</span></div>`).join('')}</div>`;
   if (ph !== 'generating' && !live) h += `<p class="sect">Scores</p><div class="adj">${entityList().map((e) => `<div class="row"><span>${esc(e.name)}</span><b class="num">${money(e.score)}</b><button data-adj="${e.id}" data-d="-200" aria-label="Take 200 from ${esc(e.name)}">−</button><button data-adj="${e.id}" data-d="200" aria-label="Give 200 to ${esc(e.name)}">+</button>${isTeams() ? '' : `<button class="x${pendingKick === e.id ? ' sure' : ''}" data-kick="${e.id}" aria-label="Remove ${esc(e.name)}">${pendingKick === e.id ? '?' : '&times;'}</button>`}</div>`).join('') || '<div class="row"><span>No players yet</span></div>'}</div>`;
   if (isTeams() || ph === 'generating') h += playersBlock();
   if (!(document.activeElement && document.activeElement.id === 'h-wager-in')) put($('stagep'), h);
@@ -484,6 +510,11 @@ const seg = (id, items, attr) => `<div class="hseg" id="${id}">${items.map(([v, 
 function playersBlock() {
   return `<p class="sect">Players</p><div class="pchips">${S.players.map((p) => `<span class="pchip${p.connected ? '' : ' off'}">${esc(p.name)}${isTeams() && S.teams[p.team] ? ` <small>${esc(S.teams[p.team].name)}</small>` : ''}<button class="x${pendingKick === p.id ? ' sure' : ''}" data-kick="${p.id}" aria-label="Remove ${esc(p.name)}">${pendingKick === p.id ? '?' : '&times;'}</button></span>`).join('') || '<span class="pnone">Nobody yet</span>'}</div>`;
 }
+// A host who resumed on their phone still needs a screen for the board and the QR.
+function tvHint() {
+  if (S.tv || !S.saved) return '';
+  return `<div class="card hcard tvhint"><p class="hstatus">No screen yet. On the TV or laptop, open <b>${esc(location.host)}</b>, tap <b>Resume the game</b> and pick <b>${esc(S.code)}</b>.</p></div>`;
+}
 function renderHostSetup() {
   if (!hostSetupBuilt) {
     hostSetupBuilt = true;
@@ -498,6 +529,9 @@ function renderHostSetup() {
       <span class="hl">Board</span>${seg('hs-size', [['6x5', 'Classic 6 × 5'], ['4x4', 'Quick 4 × 4']], 'size')}
       <span class="hl">Play as</span>${seg('hs-mode', [['solo', 'Players'], ['teams', 'Teams']], 'mode')}
       <div id="hs-teams-w"><span class="hl">Teams</span>${seg('hs-teams', [['2', '2'], ['3', '3'], ['4', '4']], 'teams')}</div>
+      <span class="hl">Game</span>${seg('hs-private', [['0', 'Public'], ['1', 'Private']], 'private')}
+      <p class="hs-note" id="hs-private-note"></p>
+      <label class="hchk hs-lb"><input type="checkbox" id="hs-board"><span>Running leaderboard</span></label>
       <button class="btn primary wide" id="hs-make">Make the board</button>
       <p class="err" id="hs-err"></p>
       <div class="hrow"><input id="hs-code" maxlength="6" placeholder="Board code" autocapitalize="characters"><button type="button" class="btn line" id="hs-load">Load</button></div>
@@ -519,8 +553,11 @@ function renderHostSetup() {
   const mark = (id, attr, val) => document.querySelectorAll(`#${id} button`).forEach((b) => b.setAttribute('aria-pressed', String(b.dataset[attr] === String(val))));
   mark('hs-level', 'level', t.level); mark('hs-size', 'size', st.size); mark('hs-mode', 'mode', st.mode); mark('hs-teams', 'teams', st.teams);
   $('hs-teams-w').hidden = st.mode !== 'teams';
+  $('hs-board').checked = !!st.leaderboard;
+  mark('hs-private', 'private', S.private ? 1 : 0);
+  $('hs-private-note').textContent = S.private ? 'Left off the Resume list. Type the code to resume it.' : 'Listed under Resume the game.';
   if (S.gen.status === 'error') $('hs-err').textContent = S.gen.error;
-  put($('hs-players'), playersBlock());
+  put($('hs-players'), tvHint() + playersBlock());
 }
 const hostAges = () => composeAges([...document.querySelectorAll('#hs-ages input')].filter((x) => x.checked).map((x) => x.dataset.band), $('hs-other').value);
 async function sendHostAges() {
@@ -534,6 +571,7 @@ async function sendHostAges() {
 $('stagep').addEventListener('change', (e) => {
   if (ROLE !== 'host' || !S || S.phase !== 'setup') return;
   if (e.target.closest('#hs-ages')) sendHostAges();
+  if (e.target.id === 'hs-board') conn.request({ t: 'settings', settings: { leaderboard: e.target.checked } }).then(fail);
   if (e.target.closest('#hs-styles')) {
     const styles = [...document.querySelectorAll('#hs-styles input')].filter((x) => x.checked).map((x) => x.dataset.style);
     conn.request({ t: 'settings', settings: { tune: { ...cleanTune(S.settings.tune, S.settings.age || ''), styles } } }).then(fail);
@@ -565,6 +603,7 @@ $('stagep').addEventListener('click', async (e) => {
   if (b.id === 'hs-dice') { $('hs-topic').value = rollTopic(hostAges()); sendHostTopic(); return; }
   if (b.id === 'hs-load') { const r = await conn.request({ t: 'load-board', code: $('hs-code').value.trim().toUpperCase() }); if (!r.ok) $('hs-err').textContent = r.err; return; }
   if (b.dataset.level != null) return fail(await conn.request({ t: 'settings', settings: { tune: { ...cleanTune(S.settings.tune, S.settings.age || ''), level: Number(b.dataset.level) } } }));
+  if (b.dataset.private != null) return fail(await conn.request({ t: 'privacy', private: b.dataset.private === '1' }));
   if (b.dataset.size) return fail(await conn.request({ t: 'settings', settings: { size: b.dataset.size } }));
   if (b.dataset.mode) return fail(await conn.request({ t: 'settings', settings: { mode: b.dataset.mode } }));
   if (b.dataset.teams) return fail(await conn.request({ t: 'settings', settings: { teams: Number(b.dataset.teams) } }));
@@ -596,7 +635,7 @@ $('menu-btn').addEventListener('click', () => {
   sheet.hidden = false;
   $('menu-btn').setAttribute('aria-expanded', 'true');
   put($('sheet-card'), ROLE === 'host'
-    ? `<h3>Host menu</h3><button class="btn paper wide" data-m="new">Start over with a new board</button><button class="btn line wide" data-m="close">Close</button>`
+    ? `<h3>Host menu</h3><button class="btn paper wide" data-m="new">Start over with a new board</button><button class="btn line wide" data-m="privacy">${S && S.private ? 'Private game · make public' : 'Public game · make private'}</button>${S && S.saved ? '<button class="btn bad wide" data-m="delete-ask">Delete saved room</button>' : ''}<button class="btn line wide" data-m="close">Close</button>`
     : `<h3>Menu</h3><p>${esc(me() ? me().name : '')} in room ${esc(S ? S.code : '')}</p>
        <button class="btn paper wide" data-m="rename">Change my name</button>
        <button class="btn paper wide" data-m="host-ask">Become the host</button>
@@ -615,6 +654,10 @@ $('sheet').addEventListener('click', async (e) => {
     showJoin('You left the game.');
   }
   if (b.dataset.m === 'rename') { joined = false; showJoin(); $('name').value = me() ? me().name : ''; $('name').focus(); }
+  if (b.dataset.m === 'privacy') { const on = !S.private; const r = fail(await conn.request({ t: 'privacy', private: on })); if (r.ok) toast(on ? 'This game is private.' : 'This game is public.'); }
+  if (b.dataset.m === 'delete-ask') openSheet(`<h3>Delete ${esc(S.code)}?</h3><p>Its questions, scores and leaderboard are gone for good.</p>
+      <button class="btn bad wide" data-m="delete-room">Delete room</button><button class="btn line wide" data-m="close">Keep it</button>`);
+  if (b.dataset.m === 'delete-room') fail(await conn.request({ t: 'delete-room' }));
   if (b.dataset.m === 'new') fail(await conn.request({ t: 'new-game' }));
   if (b.dataset.m === 'host-ask') {
     openSheet(`<h3>Become the host?</h3><p>You will run the game from this phone and stop playing. Your score leaves the board.</p>
@@ -631,6 +674,12 @@ function openSheet(html) { $('sheet').hidden = false; $('menu-btn').setAttribute
 
 /* ---------------- handing the host role to a player ---------------- */
 function onServerMsg(m) {
+  if (m.t === 'room-deleted') {
+    store.del(ROLE === 'host' ? 'ij-host' : 'ij-player'); joined = false; joining = false;
+    if (conn) { conn.close(); conn = null; } S = null; closeSheet();
+    showJoin('That room was deleted.');
+    return;
+  }
   if (m.t === 'host-request' && ROLE === 'host') {
     sfx.vibrate([40, 30, 40]);
     openSheet(`<h3>${esc(m.name)} wants to host</h3><p>Hand the game over to their phone? This phone can then join as a player.</p>

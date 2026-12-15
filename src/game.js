@@ -32,7 +32,8 @@ export function newRoom(code, now) {
   return {
     v: 1, code, createdAt: now, lastActivity: now, seq: 0,
     phase: 'setup',
-    settings: { size: '6x5', mode: 'solo', teams: 2, age: '', topic: '', tune: defaultTune('') },
+    settings: { size: '6x5', mode: 'solo', teams: 2, age: '', topic: '', tune: defaultTune(''), leaderboard: false },
+    saved: false, private: false, lastPlayed: now, totals: {}, scored: false,
     gen: { status: 'idle', error: null, topic: '', age: '' },
     board: null, used: {}, players: {}, teams: {}, control: null,
     current: null, final: null, event: null,
@@ -107,6 +108,7 @@ export function setSettings(s, next) {
   // The topic being typed is shared so the TV and host phone show the same draft.
   if (typeof next.topic === 'string') s.settings.topic = next.topic.replace(/[\u0000-\u001f]/g, ' ').slice(0, LIMITS.TOPIC);
   if (typeof next.age === 'string') s.settings.age = next.age.replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, LIMITS.AGE);
+  if (typeof next.leaderboard === 'boolean') s.settings.leaderboard = next.leaderboard;
   if (next.tune) s.settings.tune = cleanTune(next.tune, s.settings.age);
   else if (!s.settings.tune) s.settings.tune = defaultTune(s.settings.age);
   syncTeams(s);
@@ -135,13 +137,19 @@ export function join(s, pid, rawName, team, now) {
   if (!pid || typeof pid !== 'string' || pid.length > 40) return err('Bad player id.');
   if (!name) return err('Type a name to join.');
   const existing = s.players[pid];
-  if (!existing && Object.keys(s.players).length >= LIMITS.PLAYERS) return err(`This room is full (${LIMITS.PLAYERS} players).`);
+  const returning = Object.values(s.players).some((p) => !p.connected && p.name.toLowerCase() === name.toLowerCase());
+  if (!existing && !returning && Object.keys(s.players).length >= LIMITS.PLAYERS) return err(`This room is full (${LIMITS.PLAYERS} players).`);
   // Keep names unique so the TV never shows two "Sam"s.
   let finalName = name;
   const taken = (n) => Object.values(s.players).some((p) => p.id !== pid && p.name.toLowerCase() === n.toLowerCase());
   for (let i = 2; taken(finalName); i++) finalName = `${name.slice(0, LIMITS.NAME - 2)} ${i}`;
+  // Back on a new phone (or a cleared browser): a player who is away keeps their score under the same name.
+  const away = !existing && Object.values(s.players).find((p) => !p.connected && p.name.toLowerCase() === name.toLowerCase());
   if (existing) {
     existing.name = finalName;
+  } else if (away) {
+    renamePlayer(s, away.id, pid);
+    finalName = away.name;
   } else {
     s.players[pid] = { id: pid, name: finalName, score: 0, team: null, connected: true, joinedAt: now };
   }
@@ -153,6 +161,24 @@ export function join(s, pid, rawName, team, now) {
   }
   event(s, existing ? 'update' : 'join', { pid }, now);
   return OK;
+}
+
+// Moves everything a player owns to a new player id.
+function renamePlayer(s, from, to) {
+  const p = s.players[from];
+  delete s.players[from];
+  s.players[to] = { ...p, id: to, connected: true };
+  const swap = (v) => (v === from ? to : v);
+  const swapList = (l) => (l || []).map(swap);
+  const swapKey = (o) => { if (o && from in o) { o[to] = o[from]; delete o[from]; } };
+  s.control = swap(s.control);
+  const cur = s.current;
+  if (cur) {
+    cur.winner = swap(cur.winner); cur.ddEntity = swap(cur.ddEntity); cur.resultEid = swap(cur.resultEid);
+    cur.queue = swapList(cur.queue); cur.lockedOut = swapList(cur.lockedOut);
+  }
+  const f = s.final;
+  if (f) { f.eligible = swapList(f.eligible); f.order = swapList(f.order); swapKey(f.wagers); swapKey(f.responses); swapKey(f.judged); }
 }
 
 export function removePlayer(s, pid, now) {
@@ -196,6 +222,7 @@ export function setBoard(s, board, now, rand = Math.random) {
   for (const p of Object.values(s.players)) p.score = 0;
   for (const t of Object.values(s.teams)) t.score = 0;
   s.gen = { ...s.gen, status: 'idle', error: null };
+  s.scored = false;
   s.phase = 'board';
   event(s, 'board', {}, now);
   return OK;
@@ -233,8 +260,11 @@ export function pick(s, c, r, now) {
     const ents = entities(s);
     if (ents.length === 0) { s.current.dd = false; }
     else {
-      let dde = s.control && ents.includes(s.control) ? s.control : null;
-      if (!dde) dde = ents.slice().sort((a, b) => scoreOf(s, b) - scoreOf(s, a))[0];
+      let dde = s.control && ents.includes(s.control) && connectedEntities(s).has(s.control) ? s.control : null;
+      if (!dde) {
+        const here = connectedEntities(s); // someone who went home should not get the Daily Double
+        dde = ents.slice().sort((a, b) => here.has(b) - here.has(a) || scoreOf(s, b) - scoreOf(s, a))[0];
+      }
       s.current.ddEntity = dde;
       s.phase = 'dd-wager';
       event(s, 'dd', { eid: dde }, now);
@@ -546,6 +576,26 @@ export function newGame(s, now) {
   return OK;
 }
 
+/* ---------------- running leaderboard ---------------- */
+
+// Adds a finished game to the room's all-time totals, once. Players only: team names change meaning every game.
+export function recordResults(s) {
+  if (s.phase !== 'over' || s.scored || !s.settings.leaderboard || isTeams(s)) return false;
+  const played = Object.values(s.players).filter((p) => p.connected || p.score !== 0);
+  if (!played.length) return false;
+  const top = Math.max(...played.map((p) => p.score));
+  s.totals = s.totals || {};
+  for (const p of played) {
+    const k = p.name.toLowerCase();
+    const t = s.totals[k] || { name: p.name, score: 0, wins: 0, games: 0 };
+    t.name = p.name; t.score += p.score; t.games += 1;
+    if (p.score === top && top > 0) t.wins += 1;
+    s.totals[k] = t;
+  }
+  s.scored = true;
+  return true;
+}
+
 /* ---------------- time ---------------- */
 
 // Advance any timed transitions that are due. Returns true if something changed.
@@ -590,6 +640,9 @@ export function view(s, role, pid) {
     control: s.control, used: s.used, teams: s.teams, mode: s.settings.mode,
     players: Object.values(s.players).map((p) => ({ id: p.id, name: p.name, score: p.score, team: p.team, connected: p.connected })),
     board: null, current: null, final: null, tilesLeft: tilesLeft(s),
+    saved: !!s.saved,
+    private: !!s.private,
+    totals: Object.values(s.totals || {}).sort((a, b) => b.score - a.score || b.wins - a.wins).slice(0, 24),
   };
   if (s.board) {
     v.board = {
