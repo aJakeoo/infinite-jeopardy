@@ -2,14 +2,13 @@
 // while the board is being written. Off until CLIENT is filled in (steps in SETUP.md).
 import { bandFor } from './tuning.js';
 
-const CLIENT = 'PUB-1697390635240028'; // your AdSense publisher ID, e.g. 'ca-pub-0000000000000000'
+const CLIENT = 'ca-pub-1697390635240028'; // your AdSense publisher ID, e.g. 'ca-pub-0000000000000000'
 
-// Test mode shows Google's mock ads and sends no real ad requests: on locally, and with ?adtest=1
-// (which also works before CLIENT is filled in).
+// ?adtest=1 shows Google's mock ads and sends no real ad requests (it also works with CLIENT empty).
+// On localhost ads are off without it, so a mock ad never covers the board in development or tests.
 const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const FORCED = new URLSearchParams(location.search).has('adtest');
-const TEST = LOCAL || FORCED;
-const client = CLIENT || (FORCED ? 'ca-pub-123456789' : '');
+const TEST = new URLSearchParams(location.search).has('adtest');
+const client = TEST ? CLIENT || 'ca-pub-123456789' : LOCAL ? '' : CLIENT;
 const UNDER_13 = ['little', 'kids', 'tweens'];
 
 let playing = false;
