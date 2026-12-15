@@ -3,6 +3,7 @@ import { Conn, storage, esc, money, put } from './net.js';
 import { rollTopic } from './topics.js';
 import { STYLES, STYLE_IDS, BANDS, bandFor, defaultTune, cleanTune, tuneSummary, AGE_PRESETS, composeAges, splitAges, agesLabel } from './tuning.js';
 import * as sfx from './sfx.js';
+import { initAds, boardAdBreak, adPlaying } from './ads.js';
 import { fetchRooms, resumeRoom, roomButtons, cleanCode, CODE_RE } from './rooms.js';
 
 const $ = (id) => document.getElementById(id);
@@ -10,6 +11,7 @@ const store = storage();
 const CRED_KEY = 'ij-tv';
 const ROOM_TTL = 12 * 3600 * 1000;
 const valueFor = (r) => (r + 1) * 200;
+let lastPhase = null;
 
 let conn = null, S = null, creds = null, lastEvent = 0, ai = false, curScreen = null, lastClueId = null;
 const qrCache = {};
@@ -71,7 +73,7 @@ function leaveRoom(msg) {
 
 function connect() {
   if (conn) conn.close();
-  S = null; lastEvent = 0;
+  S = null; lastEvent = 0; lastPhase = null;
   conn = new Conn({
     code: creds.code, role: 'tv', key: creds.tvKey,
     onHello: (m) => { ai = m.ai; },
@@ -98,6 +100,9 @@ function show(id) {
 function render() {
   if (!S) return;
   show(PHASE_SCREEN[S.phase] || 's-setup');
+  // One ad break as a new board starts being written (not when reloading into one already under way).
+  if (S.phase === 'generating' && (lastPhase === 'setup' || lastPhase === 'over')) boardAdBreak(S.gen.age, sfx.isMuted());
+  lastPhase = S.phase;
   handleEvent();
   if (S.phase === 'setup') renderSetup();
   if (S.phase === 'generating') renderGenerating();
@@ -543,7 +548,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && overlay) { closeOverlay(); return; }
   if (e.key === 'Escape' && menuOpen) { setMenu(false); $('burger').focus(); return; }
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement && document.activeElement.tagName);
-  if (typing || e.metaKey || e.ctrlKey || e.altKey || !S) return;
+  if (typing || e.metaKey || e.ctrlKey || e.altKey || !S || adPlaying()) return;
   const k = e.key.toLowerCase();
   const click = (sel) => { const b = document.querySelector(`.screen.on ${sel}`); if (b) { e.preventDefault(); b.click(); return true; } return false; };
   if (k === ' ' || k === 'enter') { if (document.activeElement && document.activeElement.classList.contains('tile')) return; click('[data-act="continue"]') || click('[data-act="show-final"]') || click('[data-act="reveal"]'); }
@@ -563,7 +568,7 @@ function handleEvent() {
   if (!ev || ev.id <= lastEvent) return;
   lastEvent = ev.id;
   const map = { open: 'open', buzz: 'buzz', correct: 'correct', incorrect: 'wrong', timeout: 'timeout', dd: 'dd', final: 'final', pick: 'pick', join: 'join' };
-  if (map[ev.type]) sfx.play(map[ev.type]);
+  if (map[ev.type] && !adPlaying()) sfx.play(map[ev.type]);
   if (ev.type === 'join') { const p = S.players.find((x) => x.id === ev.pid); if (p) toast(`${p.name} joined`); }
   if (ev.type === 'adjust') toast(`${nameOf(ev.eid)} ${ev.delta >= 0 ? '+' : '−'}${money(Math.abs(ev.delta)).replace('−', '')}`);
   if (ev.type === 'incorrect' && !ev.final && S.phase === 'open') toast(`${nameOf(ev.eid)} −${money(Math.abs(ev.delta))}`, true);
@@ -608,5 +613,6 @@ requestAnimationFrame(frame);
 let mouseTimer = null;
 document.addEventListener('mousemove', () => { document.body.classList.add('mouse'); clearTimeout(mouseTimer); mouseTimer = setTimeout(() => document.body.classList.remove('mouse'), 2500); });
 syncMute();
+initAds(sfx.isMuted());
 boot();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});

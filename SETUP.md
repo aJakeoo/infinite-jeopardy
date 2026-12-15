@@ -84,3 +84,18 @@ with the reasons; a board that failed every try is rare and shows the players a 
 - **AI:** about $0.002 to $0.01 per board (up to three calls, including small clue repairs), capped by your Anthropic spend limit.
 - **Cloudflare:** the free Workers plan, including SQLite-backed Durable Objects, should cover family game nights.
   Check Workers & Pages, `infinite-jeopardy`, Metrics if it ever gets busy.
+
+## Ads (Google H5 Games Ads)
+
+Off until you set it up. One full-screen ad can show on the TV and on each player's phone as a board starts being
+written; the host phone never gets one, and boards for under 13s never ask for one.
+
+1. Get an approved AdSense account for `jakejuip.xyz`, then apply for H5 Games Ads (beta, approval not guaranteed):
+   https://adsense.google.com/start/h5-games-ads/
+2. In AdSense: leave **Auto ads off** for this site, and set up a consent message under **Privacy & messaging**.
+   The site also needs a privacy policy page.
+3. Put your publisher ID in `CLIENT` in `public/js/ads.js`.
+4. Add `ads.txt` with the line AdSense gives you (`google.com, pub-..., DIRECT, f08c47fec0942fa0`). It is read
+   from the root domain, `jakejuip.xyz/ads.txt`, unless that file names this subdomain.
+5. The portfolio embed must keep `allow="fullscreen; autoplay"` on the iframe.
+6. Deploy. To try it first, open the site with `?adtest=1` for Google's mock ads. Never click your own real ads.

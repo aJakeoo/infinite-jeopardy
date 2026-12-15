@@ -1,6 +1,7 @@
 // Phone: the player buzzer (default) or the host remote (?role=host&key=...).
 import { Conn, storage, esc, money, put } from './net.js';
 import * as sfx from './sfx.js';
+import { initAds, boardAdBreak, adPlaying } from './ads.js';
 import { rollTopic } from './topics.js';
 import { fetchRooms, resumeRoom, roomButtons, cleanCode, CODE_RE } from './rooms.js';
 import { scanQR, canScan, readGameLink } from './scan.js';
@@ -14,6 +15,7 @@ const HOST_KEY = params.get('key') || '';
 const valueFor = (r) => (r + 1) * 200;
 
 let conn = null, S = null, joined = false, joining = false, myBuzz = null, lastEvent = 0, lastPhaseKey = '', chosenTeam = null;
+let lastPhase = null;
 
 function pid() {
   let id = store.get('ij-pid');
@@ -163,7 +165,7 @@ async function sendJoin() {
 
 function startConn(code) {
   if (conn) conn.close();
-  S = null;
+  S = null; lastPhase = null;
   conn = new Conn({
     code, role: ROLE, key: ROLE === 'host' ? HOST_KEY : null, pid: PID,
     onState: (s) => {
@@ -215,6 +217,9 @@ function render() {
   handleEvent();
   if (ROLE === 'host') return renderHost();
   if (!joined) return;
+  // Same ad break as the TV, for players only, as a new board starts being written.
+  if (S.phase === 'generating' && (lastPhase === 'setup' || lastPhase === 'over')) boardAdBreak(S.gen.age, sfx.isMuted());
+  lastPhase = S.phase;
   renderHeader();
   renderPlayer();
 }
@@ -409,7 +414,7 @@ async function doBuzz() {
 }
 document.addEventListener('keydown', (e) => {
   // Laptop players and switch users: Space or Enter buzzes.
-  if (ROLE !== 'player' || !$('pad')) return;
+  if (ROLE !== 'player' || !$('pad') || adPlaying()) return;
   if (/INPUT|TEXTAREA/.test(document.activeElement.tagName)) return;
   if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) doBuzz(); }
 });
@@ -733,4 +738,5 @@ function frame() {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+if (ROLE === 'player') initAds(sfx.isMuted());
 boot();
