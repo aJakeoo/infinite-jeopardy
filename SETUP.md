@@ -70,6 +70,31 @@ Phones should always use the real link (`/play`), not the embed.
 Nothing to set up: the site is already an installable app (PWA). On an iPhone, open the `/play` link in Safari, tap
 **Share**, then **Add to Home Screen**. Inside the app, use **Scan the TV's QR** to join or to host.
 
+## Feedback to Google Drive
+
+When a match ends, every screen offers an optional 5-star "how well was the difficulty tuned?" with a few follow-ups.
+Answers wait safely in Cloudflare until a Google Sheet accepts them, so you can set this up any time.
+
+1. In Google Drive, make a new Sheet (say, "Infinite Jeopardy feedback"). Open **Extensions > Apps Script**.
+2. Delete the sample code, paste in everything from `google/feedback-sheet.gs`, and save.
+3. Make up a long random password. In Apps Script: **Project Settings** (gear) > **Script Properties** >
+   add `FEEDBACK_KEY` with that password as the value.
+4. **Deploy > New deployment > Web app**. "Execute as": **Me**. "Who has access": **Anyone** (the password is what
+   keeps others out). Approve the permissions, then copy the web app URL (it ends in `/exec`).
+5. Give Cloudflare both, then deploy the game:
+   ```
+   npx wrangler secret put FEEDBACK_URL
+   npx wrangler secret put FEEDBACK_KEY
+   npx wrangler deploy
+   ```
+
+Play a match to the end and rate it. Within about two minutes the Sheet gets two tabs: **Responses** (stars, too
+easy or hard, categories, clue problems, comments) and **Clues** (every clue of each rated game and how it played).
+If you change the script later, use **Deploy > Manage deployments > Edit > New version** so the URL stays the same.
+
+No names, room codes or IP addresses are sent. Typed comments are only offered on teen and adult boards. If the site
+has a privacy policy, mention that match ratings are collected.
+
 ## 6. Updating later
 
 After any change: `npm test`, then `npx wrangler deploy`. Rooms in progress survive a deploy.
