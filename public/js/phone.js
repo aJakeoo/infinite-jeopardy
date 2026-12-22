@@ -5,6 +5,7 @@ import { initAds, boardAdBreak, adPlaying } from './ads.js';
 import { rollTopic } from './topics.js';
 import { fetchRooms, resumeRoom, roomButtons, cleanCode, CODE_RE } from './rooms.js';
 import { scanQR, canScan, readGameLink } from './scan.js';
+import { mountFeedback } from './feedback.js';
 import { STYLES, STYLE_IDS, BANDS, LEVELS, AGE_PRESETS, bandFor, defaultTune, cleanTune, composeAges, splitAges } from './tuning.js';
 
 const $ = (id) => document.getElementById(id);
@@ -304,6 +305,7 @@ function renderPlayer() {
   }
   $('scene').dataset.pose = pose;
   if (key !== lastPhaseKey || !document.querySelector('#stagep form')) { lastPhaseKey = key; if (put(st, html)) bindPlayer(); }
+  if (ph === 'over') askFeedback();
   updatePad();
 }
 
@@ -496,7 +498,10 @@ function renderHost() {
   if (ph !== 'generating' && !live) h += `<p class="sect">Scores</p><div class="adj">${entityList().map((e) => `<div class="row"><span>${esc(e.name)}</span><b class="num">${money(e.score)}</b><button data-adj="${e.id}" data-d="-200" aria-label="Take 200 from ${esc(e.name)}">−</button><button data-adj="${e.id}" data-d="200" aria-label="Give 200 to ${esc(e.name)}">+</button>${isTeams() ? '' : `<button class="x${pendingKick === e.id ? ' sure' : ''}" data-kick="${e.id}" aria-label="Remove ${esc(e.name)}">${pendingKick === e.id ? '?' : '&times;'}</button>`}</div>`).join('') || '<div class="row"><span>No players yet</span></div>'}</div>`;
   if (isTeams() || ph === 'generating') h += playersBlock();
   if (!(document.activeElement && document.activeElement.id === 'h-wager-in')) put($('stagep'), h);
+  if (ph === 'over') askFeedback();
 }
+// The optional rating sits at the bottom of the final scores.
+const askFeedback = () => mountFeedback($('stagep'), S, (m) => conn.request(m));
 
 // Host: everyone who could answer, buzz order first. Tap a name to make them the one being judged; tap again to undo.
 function hostLine(c) {

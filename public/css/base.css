@@ -66,3 +66,23 @@ button { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   .scene .cloud { animation: none; }
   .scene .hill, }
+
+/* ---------------- match feedback (under the final scores, TV and phones) ---------------- */
+.fb { display: grid; justify-items: center; gap: .3em; text-align: center; }
+.fb p, .fb h3 { margin: 0; }
+.fb-q { font-weight: 600; }
+.fb-q small { font-weight: 500; opacity: .7; margin-left: .3em; }
+.fb-stars { display: flex; }
+.fb-star { border: 0; background: none; padding: 0 .12em; font-size: 2em; line-height: 1.15; -webkit-text-fill-color: transparent; -webkit-text-stroke: .045em currentColor; -webkit-tap-highlight-color: transparent; }
+.fb-q, .fb-star { color: inherit; }
+.fb-star.on { -webkit-text-fill-color: #f0b25a; -webkit-text-stroke-color: #f0b25a; }
+.fb-err { font-weight: 600; font-size: .9em; }
+.fb-card { position: relative; display: grid; gap: .8em; padding: 1.2em 1.2em 1em; width: 100%; color: var(--ink); text-align: center; }
+.fb-card h3 { font: 400 1.5em/1.15 var(--f-display); padding: 0 1.2em; text-wrap: balance; }
+.fb-step { font-size: .75em; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.fb-x { position: absolute; right: .4em; top: .3em; border: 0; background: none; font-size: 1.6em; line-height: 1; color: var(--muted); padding: .1em .3em; }
+.fb-opts { display: flex; flex-wrap: wrap; justify-content: center; gap: .45em; }
+.fb-opts button { border: 1.5px solid rgba(31, 58, 92, .25); background: var(--paper-2); color: var(--ink); border-radius: 999px; padding: .55em 1em; font-weight: 600; }
+.fb-opts button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.fb-card textarea { width: 100%; resize: none; border: 2px solid rgba(31, 58, 92, .22); background: var(--paper-2); border-radius: .7em; padding: .6em .7em; color: var(--ink); -webkit-user-select: text; user-select: text; font-size: max(1em, 16px); }
+.fb-row { display: flex; justify-content: center; gap: .6em; }

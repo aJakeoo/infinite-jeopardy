@@ -246,3 +246,10 @@ body.host .pnone { color: var(--umber); }
 #resume-err:empty { display: none; }
 .hs-lb { justify-self: start; }
 .hs-note { margin: -4px 0 0; font-size: 13px; color: var(--muted); }
+
+/* match feedback: on the hill at the bottom of the final scores */
+.stagep .fb { flex: none; width: 100%; padding: 8px 0 4px; }
+.stagep .fb-q, .stagep .fb > .fb-stars, .stagep .fb-err { color: var(--ink); background: var(--paper); }
+.stagep .fb-q { border-radius: 16px 16px 0 0; width: 100%; padding: 12px 10px 0; }
+.stagep .fb > .fb-stars { justify-content: center; width: 100%; border-radius: 0 0 16px 16px; margin-top: -.3em; padding-bottom: 8px; }
+.stagep .fb-err { border-radius: 10px; padding: 6px 10px; }
