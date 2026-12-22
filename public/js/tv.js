@@ -5,6 +5,7 @@ import { STYLES, STYLE_IDS, BANDS, bandFor, defaultTune, cleanTune, tuneSummary,
 import * as sfx from './sfx.js';
 import { initAds, boardAdBreak, adPlaying } from './ads.js';
 import { fetchRooms, resumeRoom, roomButtons, cleanCode, CODE_RE } from './rooms.js';
+import { mountFeedback } from './feedback.js';
 
 const $ = (id) => document.getElementById(id);
 const store = storage();
@@ -446,7 +447,9 @@ function renderOver() {
     <div class="after">
       ${b && b.shareCode ? `<div class="code">Board <b>${esc(b.shareCode)}</b></div>` : ''}
       <div class="row"><button class="btn paper big" data-act="new-game">New board</button>${b && b.shareCode && !S.saved ? `<button class="btn on-hill big" data-act="replay" data-code="${esc(b.shareCode)}">Play this board again</button>` : ''}</div>
+      <div class="fb-slot"></div>
     </div>`);
+  mountFeedback($('over').querySelector('.fb-slot'), S, (m) => conn.request(m));
 }
 
 // The running leaderboard: every finished game in this room added up.

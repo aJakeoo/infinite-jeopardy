@@ -222,10 +222,12 @@
 .over .p.first { background: var(--paper); box-shadow: 0 .8em 2em rgba(16, 41, 74, .2); }
 .over .p span { display: block; font-weight: 600; }
 .over .p b { font: 400 1.9em/1.1 var(--f-display); }
-.over .after { position: absolute; left: 0; right: 0; bottom: 9%; display: grid; gap: 1em; justify-items: center; color: var(--paper); }
+.over .after { position: absolute; left: 0; right: 0; bottom: 3%; display: grid; gap: 1em; justify-items: center; color: var(--paper); }
 .over .after .row { display: flex; gap: .8em; }
 .over .code { font-size: 1.1em; }
 .over .code b { letter-spacing: .14em; }
+/* the follow-ups float over the bottom of the screen so the stage never has to scroll */
+.over .fb-card { position: absolute; bottom: 0; left: 50%; translate: -50% 0; width: 34em; z-index: 2; }
 
 /* ---------------- tools, overlays, toasts ---------------- */
 .menu { position: absolute; right: 1.4em; top: 1.3em; z-index: 12; }

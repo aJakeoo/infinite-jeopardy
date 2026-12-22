@@ -9,6 +9,9 @@
 import * as G from './game.js';
 import { generateBoard, UserError } from './boards.js';
 import * as M from './memory.js';
+import * as F from './feedback.js';
+
+export { Feedback } from './feedback.js';
 
 const SHARE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const registry = (env) => env.REGISTRY.get(env.REGISTRY.idFromName('global'));
@@ -171,6 +174,7 @@ export class Room {
       case 'final-answer': return isPlayer ? G.finalAnswer(s, G.entityOf(s, a.pid), m.text, now) : deny;
       case 'host-claim': return isPlayer ? this.claimHost(a) : { ok: false, err: 'Only players can ask to host.', quiet: true };
       case 'host-answer': return isHost ? this.answerHost(m) : { ok: false, err: 'Only the host can answer that.', quiet: true };
+      case 'feedback': return this.feedback(m, a, now);
     }
     if (!ctrl) return deny;
     if (m.t === 'delete-room') return this.deleteRoom();
@@ -224,6 +228,17 @@ export class Room {
     return { ok: true, quiet: true };
   }
 
+  // An optional rating from any screen once the match is over. The game's own facts come from the room, not the client.
+  async feedback(m, a, now) {
+    const s = this.s;
+    if (s.phase !== 'over' || !s.board || !s.gameId || m.gameId !== s.gameId) return { ok: false, err: 'That game has moved on.', quiet: true };
+    if (a.role === 'player' && !s.players[a.pid]) return { ok: false, err: 'Join the game first.', quiet: true };
+    const record = await F.buildRecord(s, a, m, now);
+    if (!record) return { ok: false, err: 'Pick 1 to 5 stars first.', quiet: true };
+    const r = await this.env.FEEDBACK.get(this.env.FEEDBACK.idFromName('global')).fetch('https://feedback/put', { method: 'POST', body: JSON.stringify(record) });
+    return { ok: r.ok, quiet: true };
+  }
+
   async generate(m, a, now) {
     const s = this.s;
     if (!['setup', 'over'].includes(s.phase)) return { ok: false, err: 'Finish this game before making a new board.' };
@@ -257,6 +272,7 @@ export class Room {
       await this.commit();
       return;
     }
+    board.styles = req.tune ? req.tune.styles : null;
     board.shareCode = await this.saveBoard(board);
     G.setBoard(s, board, now);
     await this.commit();
@@ -265,7 +281,7 @@ export class Room {
   async saveBoard(board) {
     const plain = { title: board.title, topic: board.topic, age: board.age, demo: !!board.demo,
       categories: board.categories.map((c) => ({ name: c.name, clues: c.clues.map((x) => ({ clue: x.clue, response: x.response })) })), final: board.final,
-      ...(board.stats ? { stats: board.stats } : {}) };
+      ...(board.stats ? { stats: board.stats } : {}), ...(board.styles ? { styles: board.styles } : {}) };
     for (let i = 0; i < 6; i++) {
       const code = randCode(SHARE_ALPHABET, 6);
       const r = await this.env.VAULT.get(this.env.VAULT.idFromName(code)).fetch('https://vault/put', { method: 'POST', body: JSON.stringify(plain) });

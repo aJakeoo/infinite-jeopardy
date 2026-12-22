@@ -219,6 +219,8 @@ export function setBoard(s, board, now, rand = Math.random) {
   s.board = structuredClone(board);
   placeDailyDoubles(s.board, rand);
   s.used = {}; s.current = null; s.final = null; s.control = null;
+  s.results = {};
+  s.gameId = `${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`; // tells one match from the next, for feedback
   for (const p of Object.values(s.players)) p.score = 0;
   for (const t of Object.values(s.teams)) t.score = 0;
   s.gen = { ...s.gen, status: 'idle', error: null };
@@ -457,6 +459,8 @@ export function continueGame(s, now) {
   if (s.phase !== 'reveal') return err('Finish this clue first.');
   const cur = s.current;
   s.used[key(cur.c, cur.r)] = true;
+  // How each clue actually went: the difficulty signal that nobody has to type in.
+  (s.results ||= {})[key(cur.c, cur.r)] = { result: cur.result, wrong: cur.lockedOut.length, dd: !!cur.dd };
   s.current = null;
   if (tilesLeft(s) === 0) return startFinal(s, now);
   s.phase = 'board';
@@ -641,6 +645,7 @@ export function view(s, role, pid) {
     players: Object.values(s.players).map((p) => ({ id: p.id, name: p.name, score: p.score, team: p.team, connected: p.connected })),
     board: null, current: null, final: null, tilesLeft: tilesLeft(s),
     saved: !!s.saved,
+    gameId: s.gameId || null,
     private: !!s.private,
     totals: Object.values(s.totals || {}).sort((a, b) => b.score - a.score || b.wins - a.wins).slice(0, 24),
   };

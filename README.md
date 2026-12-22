@@ -33,6 +33,12 @@ Setup and deploy steps: **[SETUP.md](SETUP.md)**.
 8. Final Jeopardy: everyone above $0 wagers and types an answer on their phone, then the TV reveals them lowest score first.
 9. Every board gets a 6-character code so it can be played again later for free.
 
+## Match feedback
+
+Under the final scores, the TV, player phones and host phone each offer an optional 5-star rating of the difficulty.
+Picking stars opens short follow-ups one at a time (skip or close any time), and every tap is saved. Ratings go to a
+Google Sheet together with how each clue actually played. Setup: [SETUP.md](SETUP.md), "Feedback to Google Drive".
+
 ## Saved rooms
 
 - A room is **saved** once its first clue is played. It remembers every clue it has shown, and new boards in that room
@@ -73,6 +79,8 @@ TV keyboard: `Space` continue/reveal, `R` reveal, `C` correct, `X` incorrect, `O
 | `public/js/net.js` | WebSocket client: reconnects, clock sync, request/ack |
 | `public/js/topics.js` | The dice: broad topics with minimum ages |
 | `public/js/tuning.js` | Age bands, clue styles and the audience part of the AI prompt (shared by the TV and the server) |
+| `public/js/feedback.js`, `public/js/questions.js` | The end-of-match rating and its questions |
+| `src/feedback.js`, `google/feedback-sheet.gs` | Holds ratings and sends them to the Google Sheet |
 | `public/js/sfx.js` | Synthesized sound effects and phone vibration |
 
 ## Develop and test
@@ -85,6 +93,7 @@ npm run e2e            # plays full games in Chrome: TV + iPhones + host (needs 
 node test/e2e/host.mjs # the host phone sets up and runs a game, QR scanning, PWA files
 node test/e2e/hostfit.mjs # the host clue screen fits with no scrolling on 5 phone sizes; tap a name twice to undo
 node test/e2e/resume.mjs  # saved rooms: resume on phone and TV, leaderboard, the 8-room cap, delete (start with no saved rooms)
+node test/e2e/feedback.mjs # the end-of-match rating on TV, phones and host
 node test/e2e/handoff.mjs # a player becomes the host from the menu; the current host says yes or no
 node test/e2e/live.mjs <url>  # on a deployed site: buzz line with 4 phones and 2 real AI boards
 node test/e2e/probe.mjs <url> kids space  # one real AI board, printed
